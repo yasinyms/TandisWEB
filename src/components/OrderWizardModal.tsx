@@ -667,29 +667,6 @@ export const OrderWizardModal: React.FC<OrderWizardProps> = ({
                       })}
                     </div>
                   </div>
-
-                  {/* پرامپت یکپارچه همگام‌سازی زنده بین تندیس مشتری، تندیس همکار و تندیس مدیریت */}
-                  <div className="rounded-xl border border-[#0E4D3B]/30 bg-[#0E4D3B]/5 dark:bg-[#0E4D3B]/20 p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-black text-[#0E4D3B] dark:text-[#2dd4bf]">
-                        پرامپت آماده ارسال به تندیس مشتری، تندیس همکار (تایید متخصص) و تندیس مدیریت (بررسی و نظارت):
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const { fullIssueDescription } = buildStructuredOrderSummary();
-                          navigator.clipboard?.writeText(fullIssueDescription);
-                          onToast('پرامپت مشخصات سرویس دوره‌ای خودرو کپی شد.');
-                        }}
-                        className="rounded-lg bg-[#0E4D3B] text-white px-2.5 py-1 text-[10px] font-black cursor-pointer hover:bg-[#146C53]"
-                      >
-                        کپی پرامپت
-                      </button>
-                    </div>
-                    <p className="text-[11px] leading-5 font-bold text-[#12292c] dark:text-white/90 bg-white/80 dark:bg-black/25 rounded-lg p-2.5 border border-[#dcecec] dark:border-[#26384E]">
-                      {`[سرویس دوره‌ای خودرو تندیس] خودرو: ${carBrand} - ${carModelName} | سال ساخت: ${carYear} | کارکرد فعلی: ${carMileage} | آخرین سرویس: ${lastServiceDate} (${lastServiceDescription}) | اقلام مصرفی و سرویس‌های درخواستی: ${selectedPeriodicServices.join('، ') || 'ثبت‌نشده'} | وضعیت: ثبت در تندیس مشتری -> ارسال جهت تایید و صدور فاکتور در تندیس همکار -> ارسال جهت بررسی و تایید نهایی در پنل مدیریت تندیس`}
-                    </p>
-                  </div>
                 </div>
               )}
 

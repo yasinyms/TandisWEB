@@ -45,6 +45,7 @@ import { BeautySalonView } from './components/BeautySalonView';
 import { AuthModal, CitySelectorModal, EditNameModal } from './components/CityAuthModals';
 import { CancelReasonModal, InvoiceDetailModal, ShaparakGatewayModal } from './components/InvoiceShaparakModals';
 import { OrderWizardModal } from './components/OrderWizardModal';
+import { PeriodicCarServiceView } from './components/PeriodicCarServiceView';
 import { PartsStoreView } from './components/PartsStoreView';
 import { OfflineIndicator } from './components/PWAInstallBanner';
 import { TandisPayWalletView } from './components/TandisPayWalletView';
@@ -846,7 +847,7 @@ export default function App() {
   };
 
   const handleOpenSubService = (group: ServiceCategoryGroup, sub: SubServiceItem) => {
-    if (sub.isComingSoon || group.isComingSoon) {
+    if ((sub.isComingSoon || group.isComingSoon) && group.slug !== 'cat-ride-request') {
       showToast(`سرویس «${sub.title}» به‌زودی در شهر شما فعال می‌شود.`);
       return;
     }
@@ -856,6 +857,16 @@ export default function App() {
       setActiveView('services');
       setServiceSubTab('catalog');
       pushBrowserPath('/beauty', ROUTE_TITLES['/beauty']);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (group.slug === 'cat-ride-request' || sub.id.startsWith('periodic-')) {
+      setSelectedGroupSlug('cat-ride-request');
+      setShowBeautyBookingInsideCategory(false);
+      setServiceSearchQuery('');
+      setActiveView('services');
+      setServiceSubTab('catalog');
+      pushBrowserPath('/services/cat-ride-request', ROUTE_TITLES['/services']);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -954,9 +965,6 @@ export default function App() {
     setServiceSearchQuery('');
     setActiveView('services');
     setServiceSubTab('catalog');
-    if (targetSlug === 'cat-ride-request' && matchedGroup && matchedGroup.subcategories.length > 0) {
-      setWizardTarget({ group: matchedGroup, sub: matchedGroup.subcategories[0] });
-    }
     if (targetSlug === 'cat-beauty-personal') {
       pushBrowserPath('/beauty', ROUTE_TITLES['/beauty']);
     } else if (targetSlug && targetSlug !== 'all') {
@@ -1946,9 +1954,6 @@ export default function App() {
                               }
                               setSelectedGroupSlug(slug);
                               setShowBeautyBookingInsideCategory(slug === 'cat-beauty-personal');
-                              if (slug === 'cat-ride-request' && picked && picked.subcategories.length > 0) {
-                                setWizardTarget({ group: picked, sub: picked.subcategories[0] });
-                              }
                               pushBrowserPath(
                                 slug === 'cat-beauty-personal' ? '/beauty' : `/services/${slug}`,
                                 slug === 'cat-beauty-personal' ? ROUTE_TITLES['/beauty'] : ROUTE_TITLES['/services']
@@ -1958,7 +1963,7 @@ export default function App() {
                         )
                       )}
 
-                      {/* زیرخدمت‌های تخصصی یا لیست مستقیم متخصصان زیبایی و سلامت */}
+                      {/* زیرخدمت‌های تخصصی، صفحه گام‌به‌گام سرویس دوره‌ای خودرو یا لیست مستقیم متخصصان زیبایی و سلامت */}
                       {(activeSelectedGroup || serviceSearchQuery.trim()) && (
                         <div className="space-y-6">
                           {filteredServiceCategories.map((group) => (
@@ -1977,6 +1982,34 @@ export default function App() {
                                   onRequestShaparak={openShaparak}
                                   onRefresh={() => runLiveSync(phone)}
                                   onToast={showToast}
+                                />
+                              ) : group.slug === 'cat-ride-request' ? (
+                                <PeriodicCarServiceView
+                                  cityInfo={cityInfo}
+                                  phone={phone}
+                                  customerName={customerName}
+                                  walletBalance={walletBalance}
+                                  basePriceToman={group.subcategories[0]?.basePriceToman || 480000}
+                                  onBack={() => {
+                                    setSelectedGroupSlug('all');
+                                    setShowBeautyBookingInsideCategory(false);
+                                    pushBrowserPath('/services', ROUTE_TITLES['/services']);
+                                  }}
+                                  onRequireLogin={() => setShowAuthModal(true)}
+                                  onRequestShaparak={openShaparak}
+                                  onToast={showToast}
+                                  onSubmitted={() => {
+                                    pushLocalNotification({
+                                      title: 'ثبت موفق سرویس دوره‌ای خودرو',
+                                      message: `درخواست «سرویس دوره‌ای خودرو» در شهر ${selectedCityName} ثبت و برای متخصصان همکار و پنل مدیریت ارسال شد.`,
+                                      type: 'ORDER',
+                                      actionNav: 'orders',
+                                    });
+                                    setActiveView('services');
+                                    setServiceSubTab('orders');
+                                    pushBrowserPath('/orders', ROUTE_TITLES['/orders']);
+                                    runLiveSync(phone);
+                                  }}
                                 />
                               ) : (
                                 <>
