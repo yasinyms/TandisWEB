@@ -422,6 +422,9 @@ export interface AdminLiveState {
   categorySliders: Record<string, AdminSliderItem[]>;
   violations: AdminViolation[];
   seoConfig: AdminSeoConfig | null;
+  publishedArticles?: Array<Record<string, any>>;
+  draftArticles?: Array<Record<string, any>>;
+  deletedArticleIds?: string[];
   experts: AdminExpertItem[];
 }
 

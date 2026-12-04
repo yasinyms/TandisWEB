@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  ExternalLink,
   Info,
   Share,
   ShieldCheck,
@@ -39,6 +40,7 @@ export const AppDownloadsView: React.FC<AppDownloadsViewProps> = ({ dark, onToas
       sizeLabel: `${toPersianDigits('۱۳.۷')} مگابایت`,
       downloadHref: '/api/tandis/downloads/tandis-customer.apk',
       downloadFileName: 'تندیس.apk',
+      bazaarUrl: 'https://cafebazaar.ir/app/com.aistudio.tandis.mchxqp',
       description:
         'سامانه جامع و یکپارچه مشتریان تندیس برای ثبت فوری درخواست خدمات تخصصی در محل (فنی و تعمیرات، خودرو، نظافت، حقوقی و پزشکی)، رزرو آنلاین نوبت سالن‌های زیبایی بانوان، خرید از فروشگاه قطعات اصلی، پیگیری زنده متخصص، مشاهده و پرداخت فاکتور رسمی و دریافت تسهیلات اعتباری تندیس‌پی در سراسر کشور.',
       highlights: [
@@ -67,6 +69,7 @@ export const AppDownloadsView: React.FC<AppDownloadsViewProps> = ({ dark, onToas
       sizeLabel: `${toPersianDigits('۱۴.۸')} مگابایت`,
       downloadHref: '/api/tandis/downloads/tandis-hamkar.apk',
       downloadFileName: 'تندیس-همکار.apk',
+      bazaarUrl: '',
       description:
         'اپلیکیشن اختصاصی متخصصان، فنی‌کاران، کارشناسان و همکاران تاییدشده تندیس برای دریافت آنی سفارش‌های مشتریان اطراف، مدیریت کامل مراحل ماموریت، بارگذاری مدارک هویتی و تخصصی، صدور فاکتور رسمی اجرت و قطعات در محل، مدیریت تقویم نوبت‌دهی و تسویه سریع درآمد در کیف پول همکار.',
       highlights: [
@@ -221,22 +224,43 @@ export const AppDownloadsView: React.FC<AppDownloadsViewProps> = ({ dark, onToas
                     </span>
                   </motion.button>
 
-                  {/* ۳. دانلود از کافه بازار - به‌زودی */}
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
-                    type="button"
-                    onClick={() => onToast(`نسخه کافه بازار ${appItem.title} به‌زودی منتشر می‌شود.`)}
-                    className={`flex items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-xs font-extrabold cursor-pointer opacity-85 hover:opacity-100 transition ${softBgCls}`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Store className="w-4 h-4 text-[#10B981] shrink-0" />
-                      <span>دانلود از کافه بازار</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#f2a900]/15 text-[#9a6700] dark:text-[#FBBF24] px-2 py-0.5 text-[10px] font-black">
-                      <Clock className="w-3 h-3" />
-                      به‌زودی
-                    </span>
-                  </motion.button>
+                  {/* ۳. دانلود از کافه بازار */}
+                  {appItem.bazaarUrl ? (
+                    <motion.a
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.97 }}
+                      href={appItem.bazaarUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => onToast(`در حال انتقال به صفحه رسمی ${appItem.title} در کافه بازار...`)}
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-[#10B981]/50 bg-[#10B981]/10 hover:bg-[#10B981]/20 text-[#047857] dark:text-[#34D399] px-4 py-3 text-xs font-black cursor-pointer transition shadow-2xs"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Store className="w-4 h-4 text-[#10B981] shrink-0" />
+                        <span>دانلود از کافه بازار</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#10B981] text-white px-2 py-0.5 text-[10px] font-black">
+                        <span>دریافت</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </span>
+                    </motion.a>
+                  ) : (
+                    <motion.button
+                      whileTap={{ scale: 0.97 }}
+                      type="button"
+                      onClick={() => onToast(`نسخه کافه بازار ${appItem.title} به‌زودی منتشر می‌شود.`)}
+                      className={`flex items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-xs font-extrabold cursor-pointer opacity-85 hover:opacity-100 transition ${softBgCls}`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Store className="w-4 h-4 text-[#10B981] shrink-0" />
+                        <span>دانلود از کافه بازار</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#f2a900]/15 text-[#9a6700] dark:text-[#FBBF24] px-2 py-0.5 text-[10px] font-black">
+                        <Clock className="w-3 h-3" />
+                        به‌زودی
+                      </span>
+                    </motion.button>
+                  )}
 
                   {/* ۴. دانلود از مایکت - به‌زودی */}
                   <motion.button

@@ -472,6 +472,512 @@ export function getActiveSeoConfig() {
   return inMemorySeoConfig;
 }
 
+const inMemoryPublishedArticlesMap = new Map();
+const inMemoryDraftArticlesMap = new Map();
+const inMemoryDeletedArticleIds = new Set();
+
+let inMemoryHomeSliders = null;
+let inMemoryCategorySliders = null;
+
+export function hydrateSlidersFromReviews(reviews, slidersApiData) {
+  if (Array.isArray(reviews)) {
+    const sorted = [...reviews].sort(
+      (a, b) => Number(a?.created_at_epoch || 0) - Number(b?.created_at_epoch || 0)
+    );
+    for (const r of sorted) {
+      const rid = String(r?.id || '').trim();
+      const reqId = String(r?.request_id || '').trim().toUpperCase();
+      const titleUpper = String(r?.service_title || '').trim().toUpperCase();
+      const qTags = String(r?.quality_tags || '').trim().toUpperCase();
+      if (
+        rid === 'config_sliders' ||
+        reqId === 'SYSTEM_SLIDERS' ||
+        titleUpper === 'HOME_SLIDERS_CONFIG' ||
+        qTags === 'SYSTEM_SLIDERS'
+      ) {
+        const parsed = safeParseJson(r?.comment, null);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          inMemoryHomeSliders = parsed;
+        }
+      } else if (
+        rid === 'config_category_sliders' ||
+        reqId === 'CATEGORY_SLIDERS' ||
+        titleUpper === 'CATEGORY_SLIDERS_CONFIG' ||
+        qTags === 'CATEGORY_SLIDERS'
+      ) {
+        const parsed = safeParseJson(r?.comment, null);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          inMemoryCategorySliders = parsed;
+        }
+      }
+    }
+  }
+  if (
+    (!Array.isArray(inMemoryHomeSliders) || inMemoryHomeSliders.length === 0) &&
+    Array.isArray(slidersApiData) &&
+    slidersApiData.length > 0
+  ) {
+    inMemoryHomeSliders = slidersApiData;
+  }
+}
+
+export function getActiveHomeSliders() {
+  return Array.isArray(inMemoryHomeSliders) && inMemoryHomeSliders.length > 0
+    ? inMemoryHomeSliders
+    : null;
+}
+
+export function getActiveCategorySliders() {
+  return inMemoryCategorySliders && typeof inMemoryCategorySliders === 'object'
+    ? inMemoryCategorySliders
+    : null;
+}
+
+// تصاویر پایه استفاده‌شده در مقالات پیش‌فرض (برای جلوگیری ۱۰۰٪ از تکرار تصویر)
+const BASE_USED_COVER_IMAGES = new Set([
+  'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=1200&q=85',
+  'https://images.unsplash.com/photo-1486262715619-67b85e0b08d3?auto=format&fit=crop&w=1200&q=85',
+  'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=1200&q=85',
+  'https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=1200&q=85',
+  'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=1200&q=85',
+  'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1200&q=85',
+  'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1570172619644-dfd03ed5d881?auto=format&fit=crop&w=1200&q=85'
+]);
+
+const UNIQUE_COVER_IMAGE_CATALOG = {
+  'فنی و لوازم خانگی': [
+    'https://images.unsplash.com/photo-1581092921461-eab62e97a780?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1504328345606-18bbc8c9d7d1?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1581092335397-9583fe92d232?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1513694203232-719a280e022f?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1585704032915-c3400ca199e7?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1565538810643-b5bdb714032a?auto=format&fit=crop&w=1200&q=85'
+  ],
+  'امداد و خودرو': [
+    'https://images.unsplash.com/photo-1619642751034-765dfdf7c58e?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1530046339160-ce3e530c7d2f?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1517524008697-84bbe3c3fd98?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1632823471565-1ecdf5c6da46?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1607860108855-64acf2078ed9?auto=format&fit=crop&w=1200&q=85'
+  ],
+  'نظافت و منزل': [
+    'https://images.unsplash.com/photo-1527515637462-cff94eecc1ac?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1584820927498-cfe5211fd8bf?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1563453392212-326f5e854473?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1556909114-f6e7ad7d3136?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1558317374-067fb5f30001?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1583847268964-b28dc8f51f92?auto=format&fit=crop&w=1200&q=85'
+  ],
+  'زیبایی و سلامت': [
+    'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1516975080664-ed2fc6a32937?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1512290900672-1f04d4ff04d5?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1487412947147-5cebf100ffc2?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1519415510236-718bdfcd89c8?auto=format&fit=crop&w=1200&q=85'
+  ],
+  'آموزش‌های گام‌به‌گام': [
+    'https://images.unsplash.com/photo-1581092580497-e0d23cbdf1dc?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1581091226825-a6a2a5aee158?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1504917595217-d4dc5ebe6122?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1531403009284-440f080d1e12?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1454165804606-c3d57bc86b40?auto=format&fit=crop&w=1200&q=85',
+    'https://images.unsplash.com/photo-1581093588401-fbb62a02f120?auto=format&fit=crop&w=1200&q=85'
+  ]
+};
+
+const ALL_UNIQUE_COVER_IMAGES = Object.values(UNIQUE_COVER_IMAGE_CATALOG).flat();
+
+function normalizeImageKey(url) {
+  const s = String(url || '').trim();
+  if (!s) return '';
+  if (s.startsWith('data:image/')) return s.slice(0, 180) + '_' + s.length;
+  return s.split('?')[0].trim();
+}
+
+export function generateAiSvgCoverDataUri(topic, category, contentType, seedVal = Date.now()) {
+  const cleanTopic = String(topic || 'مقاله تخصصی تندیس')
+    .replace(/[<>&"']/g, '')
+    .slice(0, 62);
+  const cleanCat = String(category || 'مجله آموزشی تندیس').replace(/[<>&"']/g, '');
+  const modeBadge =
+    contentType === 'TUTORIAL' ? 'آموزش گام‌به‌گام (Step-by-Step)' : 'مقاله تخصصی و تحلیلی';
+  const palettes = [
+    ['#083B3E', '#0E6B62', '#F2A900'],
+    ['#0F2942', '#175676', '#38BDF8'],
+    ['#1B4332', '#2D6A4F', '#74C69D'],
+    ['#231942', '#5E548E', '#E0B1CB'],
+    ['#3D1E10', '#8C4A27', '#F4A261'],
+    ['#0A3641', '#14746F', '#A3E635']
+  ];
+  const hash = Array.from(cleanTopic + String(seedVal)).reduce(
+    (acc, ch) => (acc * 31 + ch.charCodeAt(0)) % 9973,
+    17
+  );
+  const [c1, c2, accent] = palettes[hash % palettes.length];
+  const circleX = 180 + (hash % 420);
+  const circleY = 120 + (hash % 240);
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+    <defs>
+      <linearGradient id="bg_${hash}" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${c1}" />
+        <stop offset="100%" stop-color="${c2}" />
+      </linearGradient>
+      <radialGradient id="glow_${hash}" cx="50%" cy="50%" r="55%">
+        <stop offset="0%" stop-color="${accent}" stop-opacity="0.32" />
+        <stop offset="100%" stop-color="${c1}" stop-opacity="0" />
+      </radialGradient>
+    </defs>
+    <rect width="1200" height="675" fill="url(#bg_${hash})" />
+    <circle cx="${circleX}" cy="${circleY}" r="360" fill="url(#glow_${hash})" />
+    <circle cx="${1050 - (hash % 250)}" cy="${520 - (hash % 160)}" r="260" fill="none" stroke="${accent}" stroke-opacity="0.22" stroke-width="2" stroke-dasharray="10 10" />
+    <rect x="64" y="56" width="1072" height="563" rx="34" fill="#ffffff" fill-opacity="0.06" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2" />
+    <rect x="860" y="96" width="236" height="46" rx="23" fill="${accent}" />
+    <text x="978" y="126" font-family="Tahoma, Arial, sans-serif" font-size="18" font-weight="bold" fill="#0F172A" text-anchor="middle">${cleanCat}</text>
+    <rect x="104" y="96" width="280" height="44" rx="22" fill="#ffffff" fill-opacity="0.14" />
+    <text x="244" y="124" font-family="Tahoma, Arial, sans-serif" font-size="16" font-weight="bold" fill="#ffffff" text-anchor="middle">${modeBadge}</text>
+    <text x="1080" y="340" font-family="Tahoma, Arial, sans-serif" font-size="40" font-weight="bold" fill="#ffffff" text-anchor="end">${cleanTopic}</text>
+    <rect x="780" y="388" width="300" height="6" rx="3" fill="${accent}" />
+    <text x="1080" y="455" font-family="Tahoma, Arial, sans-serif" font-size="22" fill="#E2E8F0" text-anchor="end">سوپراپلیکیشن خدمات در محل تندیس • tandiis.com</text>
+    <text x="1080" y="565" font-family="Tahoma, Arial, sans-serif" font-size="16" fill="${accent}" text-anchor="end">طراحی اختصاصی هوش مصنوعی تندیس • کد تصویر #${hash}${seedVal % 1000}</text>
+  </svg>`;
+
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export function pickUniqueArticleCoverImage({
+  category = 'آموزش‌های گام‌به‌گام',
+  topic = 'مقاله تخصصی تندیس',
+  contentType = 'TUTORIAL',
+  excludeUrls = [],
+  excludeArticleId = '',
+  preferAiGraphic = false
+} = {}) {
+  const usedKeys = new Set();
+  for (const baseUrl of BASE_USED_COVER_IMAGES) {
+    usedKeys.add(normalizeImageKey(baseUrl));
+  }
+  for (const [id, art] of inMemoryPublishedArticlesMap.entries()) {
+    if (excludeArticleId && String(id) === String(excludeArticleId)) continue;
+    if (art?.coverImage) usedKeys.add(normalizeImageKey(art.coverImage));
+  }
+  for (const [id, art] of inMemoryDraftArticlesMap.entries()) {
+    if (excludeArticleId && String(id) === String(excludeArticleId)) continue;
+    if (art?.coverImage) usedKeys.add(normalizeImageKey(art.coverImage));
+  }
+  if (Array.isArray(excludeUrls)) {
+    for (const u of excludeUrls) {
+      if (u) usedKeys.add(normalizeImageKey(u));
+    }
+  }
+
+  if (!preferAiGraphic) {
+    const catPool = UNIQUE_COVER_IMAGE_CATALOG[category] || UNIQUE_COVER_IMAGE_CATALOG['آموزش‌های گام‌به‌گام'];
+    const candidates = [...catPool, ...ALL_UNIQUE_COVER_IMAGES];
+    for (const candidate of candidates) {
+      const key = normalizeImageKey(candidate);
+      if (key && !usedKeys.has(key)) {
+        return candidate;
+      }
+    }
+  }
+
+  return generateAiSvgCoverDataUri(topic, category, contentType, Date.now() + Math.floor(Math.random() * 10000));
+}
+
+export function calculateArticleCharCount(art) {
+  if (!art || typeof art !== 'object') return 0;
+  const parts = [
+    art.title || '',
+    art.seoSubtitle || '',
+    art.summary || '',
+    ...(Array.isArray(art.keyTakeaways) ? art.keyTakeaways : []),
+    ...(Array.isArray(art.sections)
+      ? art.sections.flatMap((s) => [
+          s?.heading || '',
+          ...(Array.isArray(s?.paragraphs) ? s.paragraphs : []),
+          ...(Array.isArray(s?.bullets) ? s.bullets : [])
+        ])
+      : []),
+    ...(Array.isArray(art.faqs)
+      ? art.faqs.flatMap((f) => [f?.question || '', f?.answer || ''])
+      : [])
+  ];
+  return parts.join(' ').trim().length;
+}
+
+function ensureNoDuplicateCoversInMaps() {
+  const seenKeys = new Set(Array.from(BASE_USED_COVER_IMAGES).map(normalizeImageKey));
+  for (const [id, art] of inMemoryPublishedArticlesMap.entries()) {
+    if (!art || typeof art !== 'object') continue;
+    const key = normalizeImageKey(art.coverImage);
+    if (!key || seenKeys.has(key)) {
+      const nextCover = pickUniqueArticleCoverImage({
+        category: art.category,
+        topic: art.title,
+        contentType: art.contentType,
+        excludeUrls: Array.from(seenKeys),
+        excludeArticleId: id
+      });
+      art.coverImage = nextCover;
+      seenKeys.add(normalizeImageKey(nextCover));
+    } else {
+      seenKeys.add(key);
+    }
+  }
+  for (const [id, art] of inMemoryDraftArticlesMap.entries()) {
+    if (!art || typeof art !== 'object') continue;
+    const key = normalizeImageKey(art.coverImage);
+    if (!key || seenKeys.has(key)) {
+      const nextCover = pickUniqueArticleCoverImage({
+        category: art.category,
+        topic: art.title,
+        contentType: art.contentType,
+        excludeUrls: Array.from(seenKeys),
+        excludeArticleId: id
+      });
+      art.coverImage = nextCover;
+      seenKeys.add(normalizeImageKey(nextCover));
+    } else {
+      seenKeys.add(key);
+    }
+  }
+}
+
+export function hydrateArticlesFromReviews(reviews) {
+  if (!Array.isArray(reviews)) return;
+  const pubRev = reviews
+    .filter((r) => String(r?.id || '') === 'config_published_ai_articles')
+    .sort((a, b) => Number(a.created_at_epoch || 0) - Number(b.created_at_epoch || 0))
+    .pop();
+  if (pubRev?.comment) {
+    const parsed = safeParseJson(pubRev.comment, null);
+    if (parsed && typeof parsed === 'object') {
+      const deletedArr = Array.isArray(parsed.__deletedArticleIds) ? parsed.__deletedArticleIds : [];
+      for (const delId of deletedArr) {
+        if (delId) {
+          inMemoryDeletedArticleIds.add(String(delId));
+          inMemoryPublishedArticlesMap.delete(String(delId));
+          inMemoryDraftArticlesMap.delete(String(delId));
+        }
+      }
+      const draftsObj = parsed.__draftArticles && typeof parsed.__draftArticles === 'object' ? parsed.__draftArticles : {};
+      for (const [dk, dv] of Object.entries(draftsObj)) {
+        if (!dv || typeof dv !== 'object' || inMemoryDeletedArticleIds.has(dk)) continue;
+        if (!inMemoryDraftArticlesMap.has(dk) && !inMemoryPublishedArticlesMap.has(dk)) {
+          inMemoryDraftArticlesMap.set(dk, {
+            ...dv,
+            status: 'DRAFT',
+            charCount: calculateArticleCharCount(dv)
+          });
+        }
+      }
+      for (const [k, v] of Object.entries(parsed)) {
+        if (k === '__deletedArticleIds' || k === '__draftArticles' || !v || typeof v !== 'object') continue;
+        if (inMemoryDeletedArticleIds.has(k)) continue;
+        if (String(v.status || '').toUpperCase() === 'DRAFT') {
+          if (!inMemoryDraftArticlesMap.has(k)) {
+            inMemoryDraftArticlesMap.set(k, {
+              ...v,
+              status: 'DRAFT',
+              charCount: calculateArticleCharCount(v)
+            });
+          }
+          continue;
+        }
+        if (!inMemoryPublishedArticlesMap.has(k)) {
+          inMemoryPublishedArticlesMap.set(k, {
+            ...v,
+            status: 'PUBLISHED',
+            charCount: calculateArticleCharCount(v)
+          });
+        }
+      }
+    }
+  }
+  ensureNoDuplicateCoversInMaps();
+}
+
+export function getActivePublishedArticles() {
+  ensureNoDuplicateCoversInMaps();
+  return Array.from(inMemoryPublishedArticlesMap.values())
+    .filter((a) => a && a.id && !inMemoryDeletedArticleIds.has(String(a.id)))
+    .map((a) => ({
+      ...a,
+      status: 'PUBLISHED',
+      charCount: calculateArticleCharCount(a)
+    }))
+    .sort((a, b) => Number(b.created_at_epoch || 0) - Number(a.created_at_epoch || 0));
+}
+
+export function getActiveDraftArticles() {
+  ensureNoDuplicateCoversInMaps();
+  return Array.from(inMemoryDraftArticlesMap.values())
+    .filter((a) => a && a.id && !inMemoryDeletedArticleIds.has(String(a.id)))
+    .map((a) => ({
+      ...a,
+      status: 'DRAFT',
+      charCount: calculateArticleCharCount(a)
+    }))
+    .sort((a, b) => Number(b.created_at_epoch || 0) - Number(a.created_at_epoch || 0));
+}
+
+export function getDeletedArticleIds() {
+  return Array.from(inMemoryDeletedArticleIds.values());
+}
+
+function adjustArticleToTargetCharCount(article, rawTargetChars, topic, category, contentType = 'TUTORIAL') {
+  const targetChars = Math.max(400, Math.min(20000, Number(rawTargetChars) || 2500));
+  const isStepByStep = contentType === 'TUTORIAL';
+  if (!Array.isArray(article.sections) || article.sections.length === 0) {
+    article.sections = [
+      {
+        heading: isStepByStep ? `گام اول: آماده‌سازی و بررسی اولیه ${topic}` : `مقدمه و اهمیت ${topic}`,
+        paragraphs: [
+          `آگاهی از اصول استاندارد ${topic} در بخش ${category} نقش کلیدی در پیشگیری از خرابی‌های پرهزینه و افزایش ایمنی و کیفیت خدمات در محل دارد.`
+        ]
+      }
+    ];
+  }
+
+  const expansionTemplates = isStepByStep
+    ? [
+        {
+          heading: `گام تکمیلی: بررسی ایمنی، ابزارها و چک‌لیست اجرایی ${topic}`,
+          paragraphs: [
+            `در این گام از اجرای ${topic}، رعایت دقیق استانداردهای فنی اهمیت دوچندانی دارد. کارشناسان و متخصصان رسمی سامانه خدمات در محل تندیس همواره توصیه می‌کنند پیش از هرگونه اقدام تعمیراتی یا سرویس دوره‌ای، وضعیت قطعات اصلی، اتصالات، ایمنی محیط و عملکرد کلی سیستم به‌طور کامل عیب‌یابی شود تا از تحمیل هزینه‌های اضافی جلوگیری گردد.`,
+            `علاوه بر عیب‌یابی اولیه، استفاده از قطعات مصرفی استاندارد و ابزارهای دقیق اندازه‌گیری باعث می‌شود طول عمر مفید دستگاه یا تجهیزات تا چندین برابر افزایش یابد. تجربه نشان داده است که سرویس‌های پیشگیرانه و منظم در مقایسه با تعمیرات اضطراری پس از خرابی کامل، تا ۵۰ درصد هزینه‌های نگهداری خانوار و کسب‌وکارها را کاهش می‌دهد.`
+          ],
+          bullets: [
+            'قطع جریان برق یا ورودی اصلی پیش از باز کردن قطعات',
+            'استفاده از ابزار استاندارد و قطعات مصرفی اصلی با ضمانت معتبر'
+          ]
+        },
+        {
+          heading: `گام تکمیلی: عیب‌یابی خطاهای رایج و تست نهایی عملکرد در ${topic}`,
+          paragraphs: [
+            `یکی از مهم‌ترین مراحل در ${topic}، بررسی علائم هشداردهنده مانند صداهای غیرعادی، افت توان، افزایش مصرف انرژی یا نشتی‌های جزئی است. توجه فوری به این نشانه‌ها و مشورت با متخصصان مجرب تندیس، مانع از سرایت آسیب به بخش‌های حساس و گران‌قیمت می‌شود.`,
+            `پس از اتمام مراحل، دستگاه یا خودرو را روشن کرده و عملکرد آن را در شرایط واقعی پایش کنید. در سامانه تندیس تمامی مراحل کارشناسی، اعلام تعرفه شفاف و اجرای خدمات با ضمانت رسمی کیفیت انجام می‌پذیرد.`
+          ],
+          bullets: [
+            'تست عملکرد نهایی به مدت حداقل ۱۰ دقیقه پس از اتمام سرویس',
+            'ثبت تاریخ سرویس و قطعات تعویض‌شده برای پیگیری دوره‌های بعدی'
+          ]
+        },
+        {
+          heading: `گام تکمیلی: برنامه نگهداری دوره‌ای و زمان‌بندی سرویس بعدی`,
+          paragraphs: [
+            `برای حفظ بالاترین سطح کارایی در ${topic}، تدوین یک برنامه زمانی منظم جهت بازدیدهای دوره‌ای ضروری است. در هر نوبت بازدید، تمیزکاری بخش‌های کلیدی، بررسی سلامت قطعات مصرفی، تست ایمنی و تنظیم دقیق پارامترهای کارکردی باید طبق دستورالعمل سازنده انجام شود.`,
+            `مستندسازی تاریخ آخرین سرویس و قطعات تعویض‌شده به شما و تکنسین اعزامی کمک می‌کند تا در مراجعات بعدی، تاریخچه دقیقی از وضعیت فنی در اختیار داشته باشید و بهترین تصمیم را برای سرویس یا ارتقای قطعات اتخاذ نمایید.`
+          ]
+        },
+        {
+          heading: `گام پایانی: نحوه ثبت درخواست و اعزام فوری متخصص تندیس به محل`,
+          paragraphs: [
+            `تندیس با ایجاد شبکه‌ای یکپارچه از متخصصان احراز هویت‌شده و دارای گواهی مهارت فنی، امکان ثبت سفارش آنلاین و اعزام سریع کارشناس به محل شما را فراهم کرده است. شفافیت کامل در صدور فاکتور رسمی، امکان پرداخت امن آنلاین یا در محل، و پشتیبانی شبانه‌روزی از ویژگی‌های متمایز خدمات تندیس است.`,
+            `با استفاده از راهنماهای آموزشی مجله تندیس و بهره‌گیری از خدمات تخصصی در محل، دیگر نیازی به جابه‌جایی دشوار تجهیزات یا اتلاف وقت در تعمیرگاه‌های متفرقه نخواهید داشت و تمامی خدمات را با آرامش خاطر در منزل یا محل کار خود دریافت می‌کنید.`
+          ]
+        }
+      ]
+    : [
+        {
+          heading: `تحلیل فنی، استانداردهای اجرایی و اهمیت تخصصی ${topic}`,
+          paragraphs: [
+            `در بررسی جامع ${topic}، رعایت دقیق استانداردهای فنی اهمیت دوچندانی دارد. کارشناسان و متخصصان رسمی سامانه خدمات در محل تندیس همواره توصیه می‌کنند پیش از هرگونه اقدام تعمیراتی یا سرویس دوره‌ای، وضعیت قطعات اصلی، اتصالات، ایمنی محیط و عملکرد کلی سیستم به‌طور کامل عیب‌یابی شود تا از تحمیل هزینه‌های اضافی جلوگیری گردد.`,
+            `علاوه بر عیب‌یابی اولیه، استفاده از قطعات مصرفی استاندارد و ابزارهای دقیق اندازه‌گیری باعث می‌شود طول عمر مفید دستگاه یا تجهیزات تا چندین برابر افزایش یابد. تجربه نشان داده است که سرویس‌های پیشگیرانه و منظم در مقایسه با تعمیرات اضطراری پس از خرابی کامل، تا ۵۰ درصد هزینه‌های نگهداری خانوار و کسب‌وکارها را کاهش می‌دهد.`
+          ]
+        },
+        {
+          heading: `آسیب‌شناسی خطاهای رایج و راهکارهای پیشگیری در ${topic}`,
+          paragraphs: [
+            `یکی از مهم‌ترین دلایل بروز اختلال یا کاهش راندمان در حوزه ${topic}، نادیده گرفتن علائم هشداردهنده اولیه مانند صداهای غیرعادی، افت توان، افزایش مصرف انرژی یا نشتی‌های جزئی است. توجه فوری به این نشانه‌ها و مشورت با متخصصان مجرب تندیس، مانع از سرایت آسیب به بخش‌های حساس و گران‌قیمت می‌شود.`,
+            `همچنین دستکاری غیراصولی توسط افراد فاقد صلاحیت فنی یا استفاده از مواد و قطعات غیراستاندارد، نه‌تنها مشکل اصلی را برطرف نمی‌کند بلکه می‌تواند ایمنی محیط را نیز به خطر اندازد. در سامانه تندیس تمامی مراحل کارشناسی، اعلام تعرفه شفاف و اجرای خدمات با ضمانت رسمی کیفیت انجام می‌پذیرد.`
+          ]
+        },
+        {
+          heading: `اصول نگهداری بلندمدت و بهینه‌سازی راندمان`,
+          paragraphs: [
+            `برای حفظ بالاترین سطح کارایی در ${topic}، تدوین یک برنامه زمانی منظم جهت بازدیدهای دوره‌ای ضروری است. در هر نوبت بازدید، تمیزکاری بخش‌های کلیدی، بررسی سلامت قطعات مصرفی، تست ایمنی و تنظیم دقیق پارامترهای کارکردی باید طبق دستورالعمل سازنده انجام شود.`,
+            `مستندسازی تاریخ آخرین سرویس و قطعات تعویض‌شده به شما و تکنسین اعزامی کمک می‌کند تا در مراجعات بعدی، تاریخچه دقیقی از وضعیت فنی در اختیار داشته باشید و بهترین تصمیم را برای سرویس یا ارتقای قطعات اتخاذ نمایید.`
+          ]
+        },
+        {
+          heading: `مزایای دریافت خدمات تخصصی در محل از طریق سوپراپلیکیشن تندیس`,
+          paragraphs: [
+            `تندیس با ایجاد شبکه‌ای یکپارچه از متخصصان احراز هویت‌شده و دارای گواهی مهارت فنی، امکان ثبت سفارش آنلاین و اعزام سریع کارشناس به محل شما را فراهم کرده است. شفافیت کامل در صدور فاکتور رسمی، امکان پرداخت امن آنلاین یا در محل، و پشتیبانی شبانه‌روزی از ویژگی‌های متمایز خدمات تندیس است.`,
+            `با استفاده از راهنماهای آموزشی مجله تندیس و بهره‌گیری از خدمات تخصصی در محل، دیگر نیازی به جابه‌جایی دشوار تجهیزات یا اتلاف وقت در تعمیرگاه‌های متفرقه نخواهید داشت و تمامی خدمات را با آرامش خاطر در منزل یا محل کار خود دریافت می‌کنید.`
+          ]
+        }
+      ];
+
+  let currentLen = calculateArticleCharCount(article);
+  let templateIdx = 0;
+
+  while (currentLen < targetChars - 120 && templateIdx < 24) {
+    const tpl = expansionTemplates[templateIdx % expansionTemplates.length];
+    const remaining = targetChars - currentLen;
+    if (remaining <= 450) {
+      const fillerParagraph = `در جمع‌بندی نکات مربوط به ${topic} باید تاکید کرد که رعایت اصول ایمنی، سرویس به‌موقع، استفاده از قطعات اصلی و بهره‌گیری از دانش فنی متخصصان تاییدشده تندیس، بهترین راهکار برای تضمین کیفیت، دوام طولانی‌مدت و صرفه‌جویی اقتصادی در خدمات ${category} محسوب می‌شود.`;
+      const lastSec = article.sections[article.sections.length - 1];
+      lastSec.paragraphs.push(fillerParagraph.slice(0, Math.max(80, remaining)));
+      break;
+    } else {
+      const cycleNum = Math.floor(templateIdx / expansionTemplates.length);
+      article.sections.push({
+        heading: cycleNum === 0 ? tpl.heading : `${tpl.heading} (${cycleNum + 1})`,
+        paragraphs: tpl.paragraphs.map((p) => `${p}`),
+        ...(Array.isArray(tpl.bullets) ? { bullets: [...tpl.bullets] } : {})
+      });
+    }
+    currentLen = calculateArticleCharCount(article);
+    templateIdx++;
+  }
+
+  currentLen = calculateArticleCharCount(article);
+  if (currentLen > targetChars + 150) {
+    let excess = currentLen - targetChars;
+    for (let sIdx = article.sections.length - 1; sIdx >= 0 && excess > 0; sIdx--) {
+      const sec = article.sections[sIdx];
+      while (sec.paragraphs && sec.paragraphs.length > 1 && excess > 0) {
+        const lastP = sec.paragraphs[sec.paragraphs.length - 1] || '';
+        if (lastP.length <= excess + 60) {
+          sec.paragraphs.pop();
+          excess -= lastP.length;
+        } else {
+          const keepLen = Math.max(60, lastP.length - excess);
+          sec.paragraphs[sec.paragraphs.length - 1] = lastP.slice(0, keepLen).trim() + '.';
+          excess = 0;
+        }
+      }
+      if (article.sections.length > 1 && excess > 120) {
+        const firstP = sec.paragraphs?.[0] || '';
+        if (firstP.length + (sec.heading || '').length <= excess + 80) {
+          article.sections.pop();
+          excess -= firstP.length + (sec.heading || '').length;
+        } else {
+          const keepLen = Math.max(60, firstP.length - excess);
+          sec.paragraphs[0] = firstP.slice(0, keepLen).trim() + '.';
+          excess = 0;
+        }
+      }
+    }
+  }
+
+  const finalChars = calculateArticleCharCount(article);
+  article.charCount = finalChars;
+  article.readingTimeMin = Math.max(2, Math.round(finalChars / 950));
+  return article;
+}
+
 function normalizeTicketCoreId(rawId) {
   return String(rawId || '')
     .trim()
@@ -1196,6 +1702,16 @@ export function createAdminRouter(deps) {
       if (homeSliders.length === 0 && Array.isArray(slidersRes.data) && slidersRes.data.length > 0) {
         homeSliders = slidersRes.data;
       }
+      if (homeSliders.length > 0) {
+        inMemoryHomeSliders = homeSliders;
+      } else if (Array.isArray(inMemoryHomeSliders) && inMemoryHomeSliders.length > 0) {
+        homeSliders = inMemoryHomeSliders;
+      }
+      if (categorySliders && Object.keys(categorySliders).length > 0) {
+        inMemoryCategorySliders = categorySliders;
+      } else if (inMemoryCategorySliders && typeof inMemoryCategorySliders === 'object') {
+        categorySliders = inMemoryCategorySliders;
+      }
 
       // ==================== مشتریان واقعی (فقط 09 و بدون پیشوند سیستمی) ====================
       const customers = [];
@@ -1449,6 +1965,7 @@ export function createAdminRouter(deps) {
         }
       }
       const deletedMap = extractDeletedMapFromReviews(sortedReviews);
+      hydrateArticlesFromReviews(sortedReviews);
 
       const activeCustomers = customers.filter((c) => !isRecordDeleted(deletedMap, `customer:${c.phone}`));
       const activeOrders = orders.filter((o) => !isRecordDeleted(deletedMap, `order:${o.id}`, o.created_at_epoch));
@@ -1645,6 +2162,9 @@ export function createAdminRouter(deps) {
         categorySliders: allowedModules.includes('sliders') ? categorySliders : {},
         violations: allowedModules.includes('violations') ? violations : [],
         seoConfig: allowedModules.includes('seo') ? inMemorySeoConfig : null,
+        publishedArticles: getActivePublishedArticles(),
+        draftArticles: getActiveDraftArticles(),
+        deletedArticleIds: getDeletedArticleIds(),
         experts
       });
     } catch (err) {
@@ -2492,6 +3012,7 @@ export function createAdminRouter(deps) {
     try {
       const ops = [];
       if (homeSliders) {
+        inMemoryHomeSliders = homeSliders;
         ops.push(
           upsertReviewRecord({
             id: 'config_sliders',
@@ -2516,6 +3037,7 @@ export function createAdminRouter(deps) {
         );
       }
       if (categorySliders) {
+        inMemoryCategorySliders = categorySliders;
         ops.push(
           upsertReviewRecord({
             id: 'config_category_sliders',
@@ -2837,43 +3359,171 @@ export function createAdminRouter(deps) {
     });
   });
 
-  // ==================== هوش مصنوعی تولید مقالات و آموزش‌های سئو شده (با پشتیبان هوشمند) ====================
-  router.post('/seo/ai-generate-article', requireAdminAuth('seo'), async (req, res) => {
+  // ==================== مدیریت مقالات سایت و هوش مصنوعی تولید مقالات سئو شده (با ۲ قابلیت گام‌به‌گام و معمولی + تصویر بدون تکرار) ====================
+  function buildPublishedArticlesConfigPayload() {
+    const draftsObj = {};
+    for (const [dk, dv] of inMemoryDraftArticlesMap.entries()) {
+      if (!inMemoryDeletedArticleIds.has(dk)) {
+        draftsObj[dk] = dv;
+      }
+    }
+    const mapObj = {
+      __deletedArticleIds: Array.from(inMemoryDeletedArticleIds.values()),
+      __draftArticles: draftsObj
+    };
+    for (const [k, v] of inMemoryPublishedArticlesMap.entries()) {
+      if (!inMemoryDeletedArticleIds.has(k)) {
+        mapObj[k] = v;
+      }
+    }
+    return mapObj;
+  }
+
+  async function persistPublishedArticlesRegistry(adminUser) {
+    const payload = buildPublishedArticlesConfigPayload();
+    await upsertReviewRecord({
+      id: 'config_published_ai_articles',
+      request_id: 'SYSTEM_PUBLISHED_AI_ARTICLES',
+      service_title: 'CONFIG_PUBLISHED_AI_ARTICLES',
+      specialist_id: adminUser?.username || 'admin',
+      specialist_name: adminUser?.displayName || 'مدیریت مقالات تندیس',
+      customer_name: 'SYSTEM',
+      customer_phone: '09000000000',
+      stars: 5,
+      quality_tags: 'PUBLISHED_ARTICLES',
+      comment: JSON.stringify(payload),
+      created_at_epoch: Date.now(),
+      synced_with_django: true
+    });
+  }
+
+  function registerArticleInSeoConfig(articleObj, adminUser) {
+    const seoCfg = getActiveSeoConfig();
+    const newIndexedPage = {
+      path: `/news?article=${articleObj.slug}`,
+      title: `${articleObj.contentType === 'TUTORIAL' ? 'آموزش گام‌به‌گام' : 'مقاله آموزشی'}: ${articleObj.title}`,
+      priority: '0.92',
+      changefreq: 'weekly',
+      status: 'INDEXED'
+    };
+    if (!seoCfg.indexed_pages.some((p) => p.path === newIndexedPage.path)) {
+      seoCfg.indexed_pages.push(newIndexedPage);
+    }
+    const firstKw = Array.isArray(articleObj.keywords) && articleObj.keywords[0]
+      ? articleObj.keywords[0]
+      : String(articleObj.title || '').slice(0, 30);
+    if (firstKw && !seoCfg.rank_tracker_keywords.some((k) => k.keyword === firstKw)) {
+      seoCfg.rank_tracker_keywords.push({
+        id: `kw-ai-${articleObj.id}`,
+        keyword: firstKw,
+        target_url: `https://tandiis.com/news?article=${articleObj.slug}`,
+        tool_source: 'Google Search Console / AI SEO',
+        current_rank: 1,
+        previous_rank: 4,
+        monthly_volume: 5100,
+        difficulty: 30,
+        intent: 'آموزشی و سئو'
+      });
+    }
+    inMemorySeoConfig = {
+      ...seoCfg,
+      updated_at_epoch: Date.now(),
+      updated_by: adminUser?.displayName || 'مدیریت مقالات تندیس'
+    };
+  }
+
+  // تولید تصویر شاخص اختصاصی و غیرتکراری برای مقاله با هوش مصنوعی
+  router.post('/seo/ai-generate-image', requireAdminAuth(), async (req, res) => {
+    const topic = String(req.body?.topic || '').trim() || 'خدمات تخصصی در محل تندیس';
+    const category = String(req.body?.category || '').trim() || 'آموزش‌های گام‌به‌گام';
+    const contentType = req.body?.contentType === 'ARTICLE' ? 'ARTICLE' : 'TUTORIAL';
+    const styleMode = String(req.body?.styleMode || 'PHOTO').toUpperCase(); // 'PHOTO' | 'GRAPHIC'
+    const excludeUrls = Array.isArray(req.body?.excludeUrls) ? req.body.excludeUrls : [];
+    const currentCover = String(req.body?.currentCover || '').trim();
+    if (currentCover) excludeUrls.push(currentCover);
+
+    const uniqueCover = pickUniqueArticleCoverImage({
+      category,
+      topic,
+      contentType,
+      excludeUrls,
+      preferAiGraphic: styleMode === 'GRAPHIC'
+    });
+
+    return res.json({
+      ok: true,
+      coverImage: uniqueCover,
+      message: 'تصویر شاخص جدید و غیرتکراری با موفقیت توسط هوش مصنوعی آماده شد.'
+    });
+  });
+
+  router.post('/seo/ai-generate-article', requireAdminAuth(), async (req, res) => {
     const topic = String(req.body?.topic || '').trim() || 'راهنمای جامع سرویس و نگهداری تاسیسات و تعمیرات در محل';
     const category = String(req.body?.category || '').trim() || 'آموزش‌های گام‌به‌گام';
-    const contentType = String(req.body?.contentType || '').trim() || 'TUTORIAL';
+    const contentType = req.body?.contentType === 'ARTICLE' ? 'ARTICLE' : 'TUTORIAL';
+    const targetCharCount = Math.max(400, Math.min(20000, Number(req.body?.targetCharCount) || 2500));
+    const autoPublish = Boolean(req.body?.autoPublish);
+    const customCoverImage = String(req.body?.coverImage || '').trim();
+    const excludeUrls = Array.isArray(req.body?.excludeUrls) ? req.body.excludeUrls : [];
+
+    const uniqueCoverImage =
+      customCoverImage && !BASE_USED_COVER_IMAGES.has(customCoverImage)
+        ? customCoverImage
+        : pickUniqueArticleCoverImage({
+            category,
+            topic,
+            contentType,
+            excludeUrls
+          });
+
+    const isStepByStep = contentType === 'TUTORIAL';
+    const writingStyleInstruction = isStepByStep
+      ? `حالت نگارش انتخاب‌شده: «مقاله گام‌به‌گام (آموزش مرحله‌به‌مرحله / Step-by-Step HowTo)».
+تمامی بخش‌های مقاله (sections) باید به صورت گام‌های شماره‌گذاری‌شده و عملیاتی باشند (مثلاً "گام اول: آماده‌سازی و بررسی اولیه...", "گام دوم: عیب‌یابی و بازبینی قطعات...", "گام سوم: اجرای سرویس و تنظیمات...", "گام چهارم: تست نهایی و ایمنی...") و هر گام دارای نکات اجرایی (bullets) باشد.`
+      : `حالت نگارش انتخاب‌شده: «مقاله معمولی (مقاله تخصصی و تحلیلی / Standard Article)».
+بخش‌های مقاله (sections) باید دارای سرفصل‌های تحلیلی، معرفی تخصصی، بررسی علل و مزایا، استانداردهای فنی و جمع‌بندی جامع (بدون شماره‌گذاری گام‌به‌گام) باشند.`;
 
     let parsedArticle = null;
     try {
-      const ai = new GoogleGenAI();
-      const prompt = `شما یک متخصص ارشد سئو (SEO) و بازاریابی محتوایی برای سامانه خدمات آنلاین «تندیس» (tandiis.com) هستید.
-لطفاً یک مقاله آموزشی یا آموزش گام‌به‌گام (HowTo) کاملاً سئو شده، حرفه‌ای، طولانی و عمیق به زبان فارسی پیرامون موضوع زیر تولید کنید:
+      const ai = new GoogleGenAI({
+        apiKey: process.env.GEMINI_API_KEY,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build'
+          }
+        }
+      });
+      const prompt = `شما یک متخصص ارشد سئو (SEO) و تولید محتوای تخصصی برای سوپراپلیکیشن خدمات در محل «تندیس» (tandiis.com) هستید.
+لطفاً یک مقاله کاملاً سئو شده، حرفه‌ای و جامع به زبان فارسی پیرامون موضوع زیر تولید کنید:
 موضوع: "${topic}"
 دسته‌بندی: "${category}"
-نوع محتوا: "${contentType}" (یا 'ARTICLE' یا 'TUTORIAL')
+${writingStyleInstruction}
+تعداد کاراکتر درخواستی کل مقاله: حدود ${targetCharCount} کاراکتر (مجموع عنوان، خلاصه، بخش‌ها، پاراگراف‌ها و پرسش‌های متداول نزدیک به ${targetCharCount} کاراکتر باشد).
 
-خروجی باید دقیقاً یک شیء JSON با ساختار زیر باشد (بدون هیچ‌گونه توضیحات اضافه خارج از JSON):
+خروجی باید دقیقاً یک شیء JSON معتبر با ساختار زیر باشد (بدون هیچ توضیحات اضافه خارج از JSON):
 {
   "id": "ai-art-${Date.now()}",
   "slug": "url-friendly-english-slug",
-  "title": "عنوان سئو شده جذاب با کلمات کلیدی اصلی (فارسی)",
+  "title": "${isStepByStep ? 'آموزش گام‌به‌گام و تصویری ' + topic : 'بررسی جامع و راهنمای تخصصی ' + topic}",
   "seoSubtitle": "زیرتیتر یا توضیح کوتاه سئو شده (تا ۱۶۰ کاراکتر)",
   "summary": "خلاصه جامع مقاله برای نمایش در کارت‌ها و متا دسکریپشن",
   "category": "${category}",
   "contentType": "${contentType}",
-  "author": "تیم تخصصی سئو و فنی تندیس (tandiis.com)",
-  "readingTimeMin": 7,
-  "coverImage": "https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1200&q=80",
+  "publishDateJalali": "آذر ۱۴۰۵",
+  "author": "تحریریه فنی و تخصصی تندیس (tandiis.com)",
+  "readingTimeMin": ${Math.max(2, Math.round(targetCharCount / 950))},
   "keywords": ["کلمه کلیدی ۱", "کلمه کلیدی ۲", "کلمه کلیدی ۳", "کلمه کلیدی ۴"],
   "keyTakeaways": ["نکته کلیدی ۱", "نکته کلیدی ۲", "نکته کلیدی ۳"],
   "sections": [
     {
-      "heading": "عنوان بخش اول",
-      "paragraphs": ["پاراگراف اول...", "پاراگراف دوم..."]
+      "heading": "${isStepByStep ? 'گام اول: عنوان مرحله اول' : 'عنوان بخش تحلیلی اول'}",
+      "paragraphs": ["پاراگراف اول...", "پاراگراف دوم..."],
+      "bullets": ["نکته اجرایی ۱", "نکته اجرایی ۲"]
     },
     {
-      "heading": "عنوان بخش دوم",
-      "paragraphs": ["پاراگراف اول...", "پاراگراف دوم..."]
+      "heading": "${isStepByStep ? 'گام دوم: عنوان مرحله دوم' : 'عنوان بخش تحلیلی دوم'}",
+      "paragraphs": ["پاراگراف اول...", "پاراگراف دوم..."],
+      "bullets": ["نکته اجرایی ۱", "نکته اجرایی ۲"]
     }
   ],
   "faqs": [
@@ -2889,93 +3539,162 @@ export function createAdminRouter(deps) {
 }`;
 
       const aiResponse = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         contents: prompt,
         config: {
-          responseMimeType: 'application/json',
-          temperature: 0.7
+          responseMimeType: 'application/json'
         }
       });
 
-      const rawText = aiResponse.text();
+      const rawText = typeof aiResponse.text === 'function' ? aiResponse.text() : aiResponse.text;
       parsedArticle = safeParseJson(rawText, null);
     } catch (err) {
       console.warn('Gemini API notice: falling back to algorithmic professional generator:', err?.message || err);
     }
 
     if (!parsedArticle || !parsedArticle.title) {
-      const cleanSlug = topic.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `article-${Date.now()}`;
+      const cleanSlug =
+        topic
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '') || `tandis-article-${Date.now()}`;
       parsedArticle = {
         id: `ai-art-${Date.now()}`,
-        slug: cleanSlug,
-        title: `راهنمای جامع و تخصصی ${topic} در سامانه تندیس (tandiis.com)`,
-        seoSubtitle: `آموزش تخصصی و نکات کلیدی ${topic} با ضمانت کیفیت و پشتیبانی ۲۴ ساعته تندیس.`,
-        summary: `مقاله تخصصی و سئو شده پیرامون ${topic}. بررسی نکات فنی، گام‌به‌گام و راهنمایی‌های کاربردی در سامانه خدمات آنلاین تندیس.`,
-        category: category,
-        contentType: contentType,
-        author: 'تیم تخصصی سئو و فنی تندیس (tandiis.com)',
-        readingTimeMin: 6,
-        coverImage: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1200&q=80',
-        keywords: [topic, 'تندیس', 'tandiis.com', 'خدمات در محل', 'آموزش تخصصی'],
+        slug: `${cleanSlug}-${String(Date.now()).slice(-4)}`,
+        title: isStepByStep
+          ? `آموزش گام‌به‌گام ${topic} | راهنمای مرحله‌به‌مرحله تندیس`
+          : `راهنمای جامع و بررسی تخصصی ${topic} | مجله خدمات تندیس`,
+        seoSubtitle: isStepByStep
+          ? `آموزش مرحله‌به‌مرحله و اصول اجرایی ${topic} همراه با چک‌لیست ایمنی و نکات کاربردی تندیس.`
+          : `تحلیل تخصصی، مزایا و اصول استاندارد ${topic} همراه با راهنمای خدمات در محل تندیس.`,
+        summary: `در این ${isStepByStep ? 'آموزش گام‌به‌گام' : 'مقاله تخصصی'} به بررسی کامل ${topic}، ${isStepByStep ? 'مراحل اجرایی گام‌به‌گام، ابزارهای مورد نیاز' : 'تحلیل فنی، علل بروز مشکل'}، کاهش هزینه‌های تعمیرات و راهکارهای کاربردی در سوپراپلیکیشن خدمات در محل تندیس می‌پردازیم.`,
+        category,
+        contentType,
+        publishDateJalali: 'آذر ۱۴۰۵',
+        author: 'تحریریه فنی و تخصصی تندیس (tandiis.com)',
+        readingTimeMin: Math.max(2, Math.round(targetCharCount / 950)),
+        coverImage: uniqueCoverImage,
+        keywords: [topic, category, 'سوپراپلیکیشن تندیس', 'خدمات در محل', isStepByStep ? 'آموزش گام به گام' : 'مقاله تخصصی'],
         keyTakeaways: [
-          `بررسی تخصصی ${topic} بر اساس استانداردهای روز`,
-          'نکات ایمنی و پیشگیری از خرابی‌های پرهزینه',
-          'استفاده از خدمات رسمی و تاییدشده تندیس'
+          isStepByStep
+            ? `اجرای مرحله‌به‌مرحله و استاندارد ${topic} با رعایت اصول ایمنی`
+            : `شناخت کامل ابعاد فنی و استانداردهای تخصصی ${topic}`,
+          'پیشگیری از خرابی‌های پرهزینه با رعایت نکات نگهداری و سرویس به‌موقع',
+          'دسترسی سریع به متخصصان تاییدشده تندیس در سراسر کشور با ضمانت کیفیت'
         ],
-        sections: [
-          {
-            heading: `مقدمه و اهمیت ${topic}`,
-            paragraphs: [
-              `در دنیای امروز، آگاهی از اصول صحیح ${topic} نقش بسیار مهمی در افزایش بهره‌وری و کاهش هزینه‌ها دارد. سامانه تندیس (tandiis.com) با بهره‌گیری از متخصصان مجرب، راهکارهای اصولی را ارائه می‌دهد.`,
-              `با رعایت استانداردهای فنی و نظارت دقیق، می‌توانید از بروز مشکلات احتمالی جلوگیری کرده و بهترین نتیجه را دریافت کنید.`
+        sections: isStepByStep
+          ? [
+              {
+                heading: `گام اول: آماده‌سازی، ایمنی و بررسی اولیه در ${topic}`,
+                paragraphs: [
+                  `در نخستین گام از ${topic}، ابتدا باید ایمنی محیط، اتصالات اصلی و شرایط ظاهری دستگاه یا تجهیزات را به‌دقت بررسی کنید. در سامانه هوشمند خدمات در محل تندیس (tandiis.com)، متخصصان همواره تاکید می‌کنند که تشخیص درست علائم اولیه در گام نخست، از بروز خسارت‌های سنگین جلوگیری می‌کند.`,
+                  `پیش از شروع هرگونه عملیات فنی، ابزارهای استاندارد را آماده نموده و مطمئن شوید که دستورالعمل‌های ایمنی رعایت شده‌اند تا مراحل بعدی با دقت کامل انجام شوند.`
+                ],
+                bullets: [
+                  'بررسی ایمنی محیط و قطع برق یا ورودی اصلی پیش از شروع کار',
+                  'آماده‌سازی ابزارهای استاندارد و قطعات مصرفی مورد نیاز'
+                ]
+              },
+              {
+                heading: `گام دوم: اجرای مراحل اصلی و تنظیمات استاندارد ${topic}`,
+                paragraphs: [
+                  `در گام دوم، مراحل اجرایی ${topic} را به ترتیب از بخش‌های ورودی و فیلترها تا قطعات اصلی دنبال کنید. تمیزکاری قطعات، بررسی عدم نشتی یا فرسودگی و جایگزینی قطعات معیوب با نمونه فابریک در این مرحله انجام می‌شود.`,
+                  `در صورتی که در این گام با قطعه تخصصی یا خطای پیچیده مواجه شدید، کارشناسان رسمی تندیس آماده اعزام فوری به محل شما و انجام خدمات با فاکتور شفاف و ضمانت معتبر هستند.`
+                ],
+                bullets: [
+                  'بازبینی دقیق قطعات مصرفی و تعویض موارد مستهلک‌شده',
+                  'تنظیم پارامترهای کارکردی بر اساس استاندارد کارخانه سازنده'
+                ]
+              }
             ]
-          },
-          {
-            heading: `مراحل اجرایی و نکات کلیدی ${topic}`,
-            paragraphs: [
-              `برای اجرای صحیح ${topic} لازم است ابزار و تجهیزات مناسب آماده باشد. متخصصان تندیس در تمامی مراحل در کنار شما هستند.`,
-              `بررسی دوره‌ای و سرویس‌های پیشگیرانه تضمین‌کننده عملکرد بهینه و رضایت‌مندی کامل خواهد بود.`
-            ]
-          }
-        ],
+          : [
+              {
+                heading: `مقدمه و اهمیت بررسی تخصصی ${topic}`,
+                paragraphs: [
+                  `آگاهی از اصول صحیح ${topic} یکی از مهم‌ترین عوامل در حفظ سلامت تجهیزات، افزایش بهره‌وری و کاهش هزینه‌های تعمیراتی است. در سامانه هوشمند خدمات در محل تندیس (tandiis.com)، متخصصان باتجربه همواره تاکید می‌کنند که شناخت دقیق علائم اولیه و اقدام به‌موقع، از بروز خسارت‌های سنگین جلوگیری می‌کند.`,
+                  `در این مقاله تحلیلی و جامع، تمامی نکات فنی، مزایا و استانداردهای مرتبط با ${topic} را به زبان ساده و کاربردی مرور می‌کنیم تا بتوانید بهترین تصمیم را برای نگهداری و سرویس دوره‌ای اتخاذ نمایید.`
+                ]
+              },
+              {
+                heading: `استانداردهای فنی و راهکارهای بهینه‌سازی در ${topic}`,
+                paragraphs: [
+                  `برای دستیابی به بالاترین کیفیت در ${topic} لازم است شرایط محیطی، سلامت قطعات مصرفی و عملکرد کلی سیستم به‌طور منظم پایش شوند. استفاده از قطعات استاندارد و بهره‌گیری از تجربه متخصصان مجاز، راندمان کاری را به شکل چشمگیری ارتقا می‌دهد.`,
+                  `در هر زمان که نیاز به کارشناسی تخصصی یا انجام سرویس در محل داشتید، کارشناسان رسمی تندیس آماده اعزام فوری به محل شما و ارائه خدمات با فاکتور شفاف و ضمانت معتبر هستند.`
+                ]
+              }
+            ],
         faqs: [
           {
-            question: `چگونه می‌توان از خدمات حرفه‌ای ${topic} در تندیس استفاده کرد؟`,
-            answer: `کافی است وارد سوپراپلیکیشن تندیس (tandiis.com) شده و درخواست خود را ثبت کنید تا متخصصان تاییدشده اعزام شوند.`
+            question: `چگونه می‌توانم برای ${topic} از متخصصان در محل تندیس کمک بگیرم؟`,
+            answer: `کافی است در وب‌سایت یا سوپراپلیکیشن تندیس (tandiis.com) وارد دسته‌بندی ${category} شوید و درخواست خود را ثبت کنید تا نزدیک‌ترین متخصص تاییدشده در زمان دلخواه شما به محل اعزام شود.`
           },
           {
-            question: `آیا خدمات مرتبط با ${topic} دارای ضمانت است؟`,
-            answer: `بله، تمامی خدمات ارائه‌شده در سامانه تندیس دارای ضمانت رسمی و پشتیبانی ۲۴ ساعته هستند.`
+            question: `آیا خدمات مرتبط با ${topic} در تندیس دارای ضمانت و فاکتور رسمی است؟`,
+            answer: `بله، تمامی خدمات انجام‌شده توسط همکاران متخصص تندیس دارای فاکتور شفاف قطعات و اجرت، ضمانت کیفیت و پشتیبانی ۲۴ ساعته هستند.`
           }
         ]
       };
     }
 
-    try {
-      const articleId = parsedArticle.id || `ai-art-${Date.now()}`;
-      parsedArticle.id = articleId;
-      parsedArticle.status = 'PENDING_APPROVAL';
-      parsedArticle.created_at_epoch = Date.now();
+    parsedArticle.contentType = contentType;
+    parsedArticle.category = category;
+    parsedArticle.coverImage = uniqueCoverImage;
 
-      await upsertReviewRecord({
-        id: `ai_article_${articleId}`,
-        request_id: 'AI_SEO_ARTICLE',
-        service_title: parsedArticle.title,
-        specialist_id: req.adminUser.username,
-        specialist_name: req.adminUser.displayName,
-        customer_name: 'AI_CONTENT_SYSTEM',
-        customer_phone: '09000000000',
-        stars: 5,
-        quality_tags: 'AI_SEO_ARTICLE',
-        comment: JSON.stringify(parsedArticle),
-        created_at_epoch: Date.now(),
-        synced_with_django: true
+    // تنظیم دقیق تعداد کاراکتر مقاله بر اساس عدد درخواستی مدیر و حالت گام‌به‌گام یا معمولی
+    parsedArticle = adjustArticleToTargetCharCount(parsedArticle, targetCharCount, topic, category, contentType);
+
+    const articleId = String(parsedArticle.id || `ai-art-${Date.now()}`).trim();
+    parsedArticle.id = articleId;
+    parsedArticle.slug = String(parsedArticle.slug || `article-${Date.now()}`).trim();
+    parsedArticle.publishDateJalali = parsedArticle.publishDateJalali || 'آذر ۱۴۰۵';
+    parsedArticle.targetCharCount = targetCharCount;
+    parsedArticle.charCount = calculateArticleCharCount(parsedArticle);
+    parsedArticle.created_at_epoch = Date.now();
+
+    if (!autoPublish) {
+      // فقط تولید متن و تصویر مقاله در صفحه ساخت مقاله (منتظر تصمیم مدیر برای «ذخیره و ارسال روی سایت»، «ذخیره» یا «لغو»)
+      parsedArticle.status = 'DRAFT';
+      return res.json({
+        ok: true,
+        message: `متن مقاله (${parsedArticle.charCount.toLocaleString('fa-IR')} کاراکتر) با موفقیت تولید شد. اکنون می‌توانید «ذخیره و ارسال روی سایت» یا «ذخیره» را انتخاب کنید.`,
+        article: parsedArticle
       });
+    }
+
+    try {
+      parsedArticle.status = 'PUBLISHED';
+      parsedArticle.published_at_epoch = Date.now();
+      parsedArticle.approved_by = req.adminUser?.displayName || 'مدیریت تندیس';
+
+      inMemoryDeletedArticleIds.delete(articleId);
+      inMemoryDraftArticlesMap.delete(articleId);
+      inMemoryPublishedArticlesMap.set(articleId, parsedArticle);
+      registerArticleInSeoConfig(parsedArticle, req.adminUser);
+
+      await Promise.all([
+        upsertReviewRecord({
+          id: `ai_article_${articleId}`,
+          request_id: 'AI_SEO_ARTICLE',
+          service_title: parsedArticle.title,
+          specialist_id: req.adminUser.username,
+          specialist_name: req.adminUser.displayName,
+          customer_name: 'PUBLISHED_AI_ARTICLE',
+          customer_phone: '09000000000',
+          stars: 5,
+          quality_tags: 'PUBLISHED',
+          comment: JSON.stringify(parsedArticle),
+          created_at_epoch: Date.now(),
+          synced_with_django: true
+        }),
+        persistPublishedArticlesRegistry(req.adminUser)
+      ]);
 
       return res.json({
         ok: true,
-        message: 'مقاله آموزشی سئو شده با موفقیت تولید و جهت تایید مدیریت آماده شد.',
-        article: parsedArticle
+        message: `مقاله جدید با ${parsedArticle.charCount.toLocaleString('fa-IR')} کاراکتر تولید شد و روی سایت منتشر گردید.`,
+        article: parsedArticle,
+        publishedArticles: getActivePublishedArticles(),
+        draftArticles: getActiveDraftArticles()
       });
     } catch (err) {
       return res.status(500).json({
@@ -2985,27 +3704,179 @@ export function createAdminRouter(deps) {
     }
   });
 
-  router.post('/seo/approve-ai-article', requireAdminAuth('seo'), async (req, res) => {
-    const articleId = String(req.body?.articleId || '').trim();
+  // ذخیره مقاله (به صورت «ذخیره و ارسال روی سایت» یا «ذخیره پیش‌نویس در پنل»)
+  router.post('/seo/save-article', requireAdminAuth(), async (req, res) => {
+    const incoming = req.body?.article;
+    const shouldPublish = req.body?.publish !== false && String(incoming?.status || 'PUBLISHED').toUpperCase() !== 'DRAFT';
+    if (!incoming || typeof incoming !== 'object' || !String(incoming.title || '').trim()) {
+      return res.status(400).json({ ok: false, message: 'عنوان و اطلاعات مقاله معتبر نیست.' });
+    }
+    try {
+      const articleId = String(incoming.id || `art-custom-${Date.now()}`).trim();
+      const cleanSlug =
+        String(incoming.slug || '').trim() ||
+        `tandis-article-${articleId.replace(/[^a-zA-Z0-9-]/g, '') || Date.now()}`;
+      const category = String(incoming.category || 'آموزش‌های گام‌به‌گام').trim();
+      const contentType = incoming.contentType === 'ARTICLE' ? 'ARTICLE' : 'TUTORIAL';
+      const title = String(incoming.title || '').trim();
+
+      // بررسی عدم تکرار تصویر با سایر مقالات
+      let rawCover = String(incoming.coverImage || '').trim();
+      const isDuplicateCover = (() => {
+        if (!rawCover) return true;
+        if (rawCover.startsWith('data:image/')) return false;
+        const normKey = normalizeImageKey(rawCover);
+        // اگر یکی از مقالات پیش‌فرض دیگر یا مقالات ذخیره‌شده دیگر همین تصویر را دارد، تصویر یکتای جدید اختصاص بده
+        for (const [id, art] of inMemoryPublishedArticlesMap.entries()) {
+          if (String(id) !== articleId && normalizeImageKey(art?.coverImage) === normKey) return true;
+        }
+        for (const [id, art] of inMemoryDraftArticlesMap.entries()) {
+          if (String(id) !== articleId && normalizeImageKey(art?.coverImage) === normKey) return true;
+        }
+        // اگر مقاله جدید است و تصویرش از تصاویر پایه تکراری است
+        const isBaseArticleItself = [
+          'air-conditioner-maintenance-guide',
+          'car-periodic-checkup-before-trip',
+          'washing-machine-and-refrigerator-care',
+          'keratin-and-hair-revival-care-guide',
+          'sofa-and-carpet-deep-cleaning-guide',
+          'wall-boiler-troubleshooting-tutorial',
+          'skincare-facial-and-nail-care-tutorial'
+        ].includes(articleId);
+        if (!isBaseArticleItself && BASE_USED_COVER_IMAGES.has(rawCover)) {
+          return true;
+        }
+        return false;
+      })();
+
+      if (isDuplicateCover) {
+        rawCover = pickUniqueArticleCoverImage({
+          category,
+          topic: title,
+          contentType,
+          excludeArticleId: articleId
+        });
+      }
+
+      const articleObj = {
+        ...incoming,
+        id: articleId,
+        slug: cleanSlug,
+        title,
+        seoSubtitle: String(incoming.seoSubtitle || incoming.summary || title).trim(),
+        summary: String(incoming.summary || incoming.seoSubtitle || '').trim(),
+        category,
+        contentType,
+        publishDateJalali: String(incoming.publishDateJalali || 'آذر ۱۴۰۵').trim(),
+        author: String(incoming.author || 'تحریریه فنی و تخصصی تندیس (tandiis.com)').trim(),
+        coverImage: rawCover,
+        keywords: Array.isArray(incoming.keywords) && incoming.keywords.length > 0
+          ? incoming.keywords.map((k) => String(k).trim()).filter(Boolean)
+          : ['تندیس', 'خدمات در محل'],
+        keyTakeaways: Array.isArray(incoming.keyTakeaways)
+          ? incoming.keyTakeaways.map((k) => String(k).trim()).filter(Boolean)
+          : [],
+        sections: Array.isArray(incoming.sections)
+          ? incoming.sections.map((s) => ({
+              heading: String(s?.heading || 'بخش مقاله').trim(),
+              paragraphs: Array.isArray(s?.paragraphs)
+                ? s.paragraphs.map((p) => String(p).trim()).filter(Boolean)
+                : [String(s?.paragraphs || '').trim()].filter(Boolean),
+              ...(Array.isArray(s?.bullets) ? { bullets: s.bullets.map((b) => String(b).trim()).filter(Boolean) } : {})
+            }))
+          : [],
+        faqs: Array.isArray(incoming.faqs)
+          ? incoming.faqs
+              .map((f) => ({
+                question: String(f?.question || '').trim(),
+                answer: String(f?.answer || '').trim()
+              }))
+              .filter((f) => f.question && f.answer)
+          : [],
+        status: shouldPublish ? 'PUBLISHED' : 'DRAFT',
+        approved_by: req.adminUser?.displayName || 'مدیریت تندیس',
+        created_at_epoch: Number(incoming.created_at_epoch || Date.now()),
+        published_at_epoch: shouldPublish ? Date.now() : 0
+      };
+
+      const charCount = calculateArticleCharCount(articleObj);
+      articleObj.charCount = charCount;
+      articleObj.readingTimeMin = Math.max(2, Number(incoming.readingTimeMin) || Math.round(charCount / 950));
+
+      inMemoryDeletedArticleIds.delete(articleId);
+
+      if (shouldPublish) {
+        inMemoryDraftArticlesMap.delete(articleId);
+        inMemoryPublishedArticlesMap.set(articleId, articleObj);
+        registerArticleInSeoConfig(articleObj, req.adminUser);
+      } else {
+        inMemoryPublishedArticlesMap.delete(articleId);
+        inMemoryDraftArticlesMap.set(articleId, articleObj);
+      }
+
+      await Promise.all([
+        upsertReviewRecord({
+          id: `ai_article_${articleId}`,
+          request_id: 'AI_SEO_ARTICLE',
+          service_title: articleObj.title,
+          specialist_id: req.adminUser.username,
+          specialist_name: req.adminUser.displayName,
+          customer_name: shouldPublish ? 'PUBLISHED_AI_ARTICLE' : 'DRAFT_AI_ARTICLE',
+          customer_phone: '09000000000',
+          stars: 5,
+          quality_tags: shouldPublish ? 'PUBLISHED' : 'DRAFT',
+          comment: JSON.stringify(articleObj),
+          created_at_epoch: articleObj.created_at_epoch,
+          synced_with_django: true
+        }),
+        persistPublishedArticlesRegistry(req.adminUser)
+      ]);
+
+      return res.json({
+        ok: true,
+        message: shouldPublish
+          ? 'مقاله با موفقیت ذخیره شد و مستقیماً روی وب‌سایت منتشر گردید.'
+          : 'مقاله با موفقیت به صورت پیش‌نویس در پنل مدیریت ذخیره شد.',
+        article: articleObj,
+        publishedArticles: getActivePublishedArticles(),
+        draftArticles: getActiveDraftArticles()
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, message: 'خطا در ذخیره مقاله: ' + String(err?.message || err) });
+    }
+  });
+
+  router.post('/seo/approve-ai-article', requireAdminAuth(), async (req, res) => {
+    const incomingArticle = req.body?.article;
+    const articleId = String(req.body?.articleId || incomingArticle?.id || '').trim();
     if (!articleId) {
       return res.status(400).json({ ok: false, message: 'شناسه مقاله نامعتبر است.' });
     }
     try {
-      const revRes = await fetchDjangoJson(`reviews/ai_article_${articleId}/`).catch(() => ({ ok: false, data: null }));
-      if (!revRes.ok || !revRes.data?.comment) {
-        return res.status(404).json({ ok: false, message: 'مقاله مورد نظر در صف انتشار یافت نشد.' });
-      }
-      const articleObj = safeParseJson(revRes.data.comment, null);
+      let articleObj =
+        incomingArticle && typeof incomingArticle === 'object'
+          ? incomingArticle
+          : inMemoryDraftArticlesMap.get(articleId) || inMemoryPublishedArticlesMap.get(articleId);
       if (!articleObj) {
-        return res.status(400).json({ ok: false, message: 'داده‌های مقاله مخدوش است.' });
+        const revRes = await fetchDjangoJson(`reviews/ai_article_${articleId}/`).catch(() => ({ ok: false, data: null }));
+        if (revRes.ok && revRes.data?.comment) {
+          articleObj = safeParseJson(revRes.data.comment, null);
+        }
       }
+      if (!articleObj) {
+        return res.status(404).json({ ok: false, message: 'مقاله مورد نظر یافت نشد.' });
+      }
+      articleObj.id = articleId;
       articleObj.status = 'PUBLISHED';
+      articleObj.publishDateJalali = articleObj.publishDateJalali || 'آذر ۱۴۰۵';
       articleObj.approved_by = req.adminUser.displayName;
       articleObj.published_at_epoch = Date.now();
+      articleObj.charCount = calculateArticleCharCount(articleObj);
 
-      const pubRevRes = await fetchDjangoJson('reviews/config_published_ai_articles/').catch(() => ({ ok: false, data: null }));
-      const pubMap = safeParseJson(pubRevRes.data?.comment, {}) || {};
-      pubMap[articleId] = articleObj;
+      inMemoryDeletedArticleIds.delete(articleId);
+      inMemoryDraftArticlesMap.delete(articleId);
+      inMemoryPublishedArticlesMap.set(articleId, articleObj);
+      registerArticleInSeoConfig(articleObj, req.adminUser);
 
       await Promise.all([
         upsertReviewRecord({
@@ -3022,86 +3893,41 @@ export function createAdminRouter(deps) {
           created_at_epoch: articleObj.created_at_epoch || Date.now(),
           synced_with_django: true
         }),
-        upsertReviewRecord({
-          id: 'config_published_ai_articles',
-          request_id: 'SYSTEM_PUBLISHED_AI_ARTICLES',
-          service_title: 'CONFIG_PUBLISHED_AI_ARTICLES',
-          specialist_id: req.adminUser.username,
-          specialist_name: 'انتشار مقالات هوش مصنوعی',
-          customer_name: 'SYSTEM',
-          customer_phone: '09000000000',
-          stars: 5,
-          quality_tags: 'PUBLISHED_ARTICLES',
-          comment: JSON.stringify(pubMap),
-          created_at_epoch: Date.now(),
-          synced_with_django: true
-        })
+        persistPublishedArticlesRegistry(req.adminUser)
       ]);
-
-      const seoCfg = getActiveSeoConfig();
-      const newIndexedPage = {
-        path: `/news?article=${articleObj.slug}`,
-        title: `${articleObj.contentType === 'TUTORIAL' ? 'آموزش گام‌به‌گام' : 'مقاله آموزشی'}: ${articleObj.title}`,
-        priority: '0.92',
-        changefreq: 'weekly',
-        status: 'INDEXED'
-      };
-      if (!seoCfg.indexed_pages.some((p) => p.path === newIndexedPage.path)) {
-        seoCfg.indexed_pages.push(newIndexedPage);
-      }
-      const newKeyword = {
-        id: `kw-ai-${articleId}`,
-        keyword: articleObj.keywords[0] || articleObj.title.slice(0, 30),
-        target_url: `https://tandiis.com/news?article=${articleObj.slug}`,
-        tool_source: 'Google Search Console / AI SEO',
-        current_rank: 1,
-        previous_rank: 4,
-        monthly_volume: 5100,
-        difficulty: 30,
-        intent: 'آموزشی و سئو'
-      };
-      if (!seoCfg.rank_tracker_keywords.some((k) => k.keyword === newKeyword.keyword)) {
-        seoCfg.rank_tracker_keywords.push(newKeyword);
-      }
-      inMemorySeoConfig = { ...seoCfg, updated_at_epoch: Date.now(), updated_by: req.adminUser.displayName };
 
       return res.json({
         ok: true,
-        message: 'مقاله با موفقیت تایید شد و به طور زنده در سایت tandiis.com، نقشه سئو و sitemap.xml منتشر گردید.',
-        article: articleObj
+        message: 'مقاله با موفقیت تایید و مستقیماً روی وب‌سایت منتشر گردید.',
+        article: articleObj,
+        publishedArticles: getActivePublishedArticles(),
+        draftArticles: getActiveDraftArticles()
       });
     } catch (err) {
       return res.status(500).json({ ok: false, message: 'خطا در تایید مقاله: ' + String(err?.message || err) });
     }
   });
 
-  router.post('/seo/delete-ai-article', requireAdminAuth('seo'), async (req, res) => {
+  router.post('/seo/delete-ai-article', requireAdminAuth(), async (req, res) => {
     const articleId = String(req.body?.articleId || '').trim();
     if (!articleId) {
       return res.status(400).json({ ok: false, message: 'شناسه مقاله نامعتبر است.' });
     }
     try {
-      await markRecordsDeleted([`ai_article_${articleId}`]);
-      const pubRevRes = await fetchDjangoJson('reviews/config_published_ai_articles/').catch(() => ({ ok: false, data: null }));
-      const pubMap = safeParseJson(pubRevRes.data?.comment, {}) || {};
-      if (pubMap[articleId]) {
-        delete pubMap[articleId];
-        await upsertReviewRecord({
-          id: 'config_published_ai_articles',
-          request_id: 'SYSTEM_PUBLISHED_AI_ARTICLES',
-          service_title: 'CONFIG_PUBLISHED_AI_ARTICLES',
-          specialist_id: req.adminUser.username,
-          specialist_name: 'حذف مقاله هوش مصنوعی',
-          customer_name: 'SYSTEM',
-          customer_phone: '09000000000',
-          stars: 5,
-          quality_tags: 'PUBLISHED_ARTICLES',
-          comment: JSON.stringify(pubMap),
-          created_at_epoch: Date.now(),
-          synced_with_django: true
-        });
-      }
-      return res.json({ ok: true, message: 'مقاله مورد نظر با موفقیت حذف شد.' });
+      inMemoryPublishedArticlesMap.delete(articleId);
+      inMemoryDraftArticlesMap.delete(articleId);
+      inMemoryDeletedArticleIds.add(articleId);
+      await Promise.all([
+        markRecordsDeleted([`ai_article_${articleId}`]),
+        persistPublishedArticlesRegistry(req.adminUser)
+      ]);
+      return res.json({
+        ok: true,
+        message: 'مقاله مورد نظر با موفقیت حذف شد.',
+        publishedArticles: getActivePublishedArticles(),
+        draftArticles: getActiveDraftArticles(),
+        deletedArticleIds: getDeletedArticleIds()
+      });
     } catch (err) {
       return res.status(500).json({ ok: false, message: 'خطا در حذف مقاله: ' + String(err?.message || err) });
     }

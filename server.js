@@ -6,7 +6,17 @@ import path from 'path';
 import fs from 'fs';
 import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
-import { createAdminRouter, getActiveSeoConfig, getDefaultSeoConfig } from './adminRoutes.js';
+import {
+  createAdminRouter,
+  getActiveCategorySliders,
+  getActiveHomeSliders,
+  getActivePublishedArticles,
+  getActiveSeoConfig,
+  getDefaultSeoConfig,
+  getDeletedArticleIds,
+  hydrateArticlesFromReviews,
+  hydrateSlidersFromReviews
+} from './adminRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -697,11 +707,12 @@ app.post('/api/tandis/auth/verify-otp', async (req, res) => {
 app.get('/api/tandis/live-state', async (req, res) => {
   const phone = normalizePhone(req.query.phone || '');
   try {
-    const [reviewsRes, requestsRes, customersRes, categoriesRes, directSupportRes] = await Promise.all([
+    const [reviewsRes, requestsRes, customersRes, categoriesRes, slidersRes, directSupportRes] = await Promise.all([
       fetchDjangoJson('reviews/').catch(() => ({ ok: false, data: [] })),
       fetchDjangoJson('requests/').catch(() => ({ ok: false, data: [] })),
       fetchDjangoJson('customers/').catch(() => ({ ok: false, data: [] })),
       fetchDjangoJson('categories/').catch(() => ({ ok: false, data: [] })),
+      fetchDjangoJson('sliders/').catch(() => ({ ok: false, data: [] })),
       phone
         ? fetchDjangoJson(`support/tickets/?phone=${encodeURIComponent(phone)}`).catch(() => ({ ok: false, data: [] }))
         : Promise.resolve({ ok: false, data: [] })
@@ -758,27 +769,9 @@ app.get('/api/tandis/live-state', async (req, res) => {
       }
     }
 
-    let sliders = null;
-    const sliderRev = allReviews
-      .filter((r) => r.id === 'config_sliders' || r.request_id === 'SYSTEM_SLIDERS')
-      .sort((a, b) => Number(a.created_at_epoch || 0) - Number(b.created_at_epoch || 0))
-      .pop();
-    if (sliderRev?.comment) {
-      try {
-        sliders = JSON.parse(sliderRev.comment);
-      } catch {}
-    }
-
-    let categorySliders = null;
-    const catSliderRev = allReviews
-      .filter((r) => r.id === 'config_category_sliders' || r.request_id === 'CATEGORY_SLIDERS')
-      .sort((a, b) => Number(a.created_at_epoch || 0) - Number(b.created_at_epoch || 0))
-      .pop();
-    if (catSliderRev?.comment) {
-      try {
-        categorySliders = JSON.parse(catSliderRev.comment);
-      } catch {}
-    }
+    hydrateSlidersFromReviews(allReviews, slidersRes.data);
+    const sliders = getActiveHomeSliders();
+    const categorySliders = getActiveCategorySliders();
 
     // ۴. استخراج پرونده ماموریت‌ها، فاکتورها و لغو سفارش‌ها
     const missionMap = new Map();
@@ -1407,6 +1400,11 @@ app.get('/api/tandis/live-state', async (req, res) => {
       notifications: phone ? resolvedNotifications.filter((n) => !isAdminDeleted(`notification:${n.id}`, n.createdAtEpoch)) : [],
       notificationState: phone ? notificationState : { readIds: [], clearedIds: [], readAllBeforeEpoch: 0 },
       officialSpecialists,
+      publishedArticles: (() => {
+        hydrateArticlesFromReviews(sortedReviews);
+        return getActivePublishedArticles();
+      })(),
+      deletedArticleIds: getDeletedArticleIds(),
       seoConfig: (() => {
         let cfg = getActiveSeoConfig() || getDefaultSeoConfig();
         for (const r of sortedReviews) {

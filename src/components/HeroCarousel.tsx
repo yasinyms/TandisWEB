@@ -6,10 +6,15 @@ import { toPurePersianText } from '../services/tandisDefaults';
 
 interface HeroCarouselProps {
   slides: PromoSlide[];
+  isLoading?: boolean;
   onSlideAction?: (slide: PromoSlide) => void;
 }
 
-export const HeroCarousel: React.FC<HeroCarouselProps> = ({ slides, onSlideAction }) => {
+export const HeroCarousel: React.FC<HeroCarouselProps> = ({
+  slides,
+  isLoading = false,
+  onSlideAction
+}) => {
   const activeSlides = useMemo(() => {
     const filtered = (slides || []).filter((s) => s && s.is_active !== false);
     return filtered.sort((a, b) => Number(a.order_index ?? 999) - Number(b.order_index ?? 999));
@@ -17,6 +22,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ slides, onSlideActio
 
   const [currentSlide, setCurrentSlide] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
+  const [loadedUrls, setLoadedUrls] = useState<Record<string, boolean>>({});
 
   const safeIndex = activeSlides.length > 0 ? currentSlide % activeSlides.length : 0;
   const slide = activeSlides[safeIndex];
@@ -30,7 +36,33 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ slides, onSlideActio
     return () => window.clearInterval(timer);
   }, [isPaused, activeSlides.length, durationMs, safeIndex]);
 
-  if (!slide) return null;
+  if (isLoading || !slide) {
+    return (
+      <div
+        aria-busy="true"
+        aria-label="در حال بارگذاری اسلایدر..."
+        className="relative w-full aspect-[16/9] sm:aspect-[2.3/1] lg:aspect-[2.6/1] max-h-[410px] rounded-2xl sm:rounded-3xl border border-[#e2efef] bg-white p-4 sm:p-6 lg:p-7 flex flex-col justify-between overflow-hidden shadow-[0_10px_32px_-18px_rgba(11,92,96,0.12)]"
+      >
+        <div className="absolute inset-0 tandis-skeleton opacity-70" />
+        <div className="relative z-10 flex justify-end">
+          <div className="w-20 h-6 rounded-full bg-white/80 backdrop-blur-xs px-2.5 flex items-center justify-center gap-1.5">
+            <div className="w-5 h-1.5 rounded-full tandis-skeleton" />
+            <div className="w-1.5 h-1.5 rounded-full tandis-skeleton" />
+            <div className="w-1.5 h-1.5 rounded-full tandis-skeleton" />
+          </div>
+        </div>
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-5">
+          <div className="space-y-2 w-full max-w-md bg-white/80 backdrop-blur-xs p-3.5 rounded-2xl">
+            <div className="w-3/4 h-5 sm:h-6 rounded-lg tandis-skeleton" />
+            <div className="w-1/2 h-3.5 sm:h-4 rounded-md tandis-skeleton hidden sm:block" />
+          </div>
+          <div className="w-24 h-9 rounded-xl bg-white/90 p-1.5 shrink-0">
+            <div className="w-full h-full rounded-lg tandis-skeleton" />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const handleNext = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -44,7 +76,9 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ slides, onSlideActio
 
   const title = toPurePersianText(slide.title) || slide.title;
   const subtitle = toPurePersianText(slide.subtitle) || slide.subtitle;
-  const hasImage = Boolean(slide.image_url && slide.image_url.trim().length > 0);
+  const imgUrl = String(slide.image_url || '').trim();
+  const hasImage = imgUrl.length > 0;
+  const isImageReady = !hasImage || Boolean(loadedUrls[imgUrl]);
 
   return (
     <motion.section
@@ -73,12 +107,37 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ slides, onSlideActio
           transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
           className="absolute inset-0"
         >
+          {!isImageReady && (
+            <div className="absolute inset-0 z-10 bg-white p-4 sm:p-6 lg:p-7 flex flex-col justify-between">
+              <div className="absolute inset-0 tandis-skeleton opacity-75" />
+              <div className="relative z-10 flex justify-end">
+                <div className="w-20 h-6 rounded-full bg-white/80 px-2.5 flex items-center justify-center gap-1.5">
+                  <div className="w-5 h-1.5 rounded-full tandis-skeleton" />
+                  <div className="w-1.5 h-1.5 rounded-full tandis-skeleton" />
+                </div>
+              </div>
+              <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                <div className="space-y-2 w-full max-w-md bg-white/80 p-3.5 rounded-2xl">
+                  <div className="w-3/4 h-5 rounded-lg tandis-skeleton" />
+                  <div className="w-1/2 h-3.5 rounded-md tandis-skeleton hidden sm:block" />
+                </div>
+                <div className="w-24 h-9 rounded-xl bg-white/90 p-1.5 shrink-0">
+                  <div className="w-full h-full rounded-lg tandis-skeleton" />
+                </div>
+              </div>
+            </div>
+          )}
+
           {hasImage ? (
             <img
-              src={slide.image_url}
+              src={imgUrl}
               alt={title}
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.02]"
+              onLoad={() => setLoadedUrls((prev) => (prev[imgUrl] ? prev : { ...prev, [imgUrl]: true }))}
+              onError={() => setLoadedUrls((prev) => (prev[imgUrl] ? prev : { ...prev, [imgUrl]: true }))}
+              className={`w-full h-full object-cover object-center transition-all duration-700 ease-out group-hover:scale-[1.02] ${
+                isImageReady ? 'opacity-100' : 'opacity-0'
+              }`}
             />
           ) : (
             <div className="w-full h-full tandis-calm-gradient" />

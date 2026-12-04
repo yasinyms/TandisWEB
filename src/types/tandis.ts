@@ -342,6 +342,8 @@ export interface LiveStatePayload {
     readAllBeforeEpoch: number;
   };
   officialSpecialists?: OfficialSpecialistSummary[];
+  publishedArticles?: Array<Record<string, unknown>>;
+  deletedArticleIds?: string[];
 }
 
 export type TandisLiveStateResponse = LiveStatePayload;

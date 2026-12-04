@@ -34,11 +34,11 @@ const AdminPanelShell = lazy(() =>
 import { CustomerSignupView } from './components/CustomerSignupView';
 import {
   AboutTandisView,
-  EDUCATIONAL_SEO_ARTICLES,
   NewsArticlesView,
   NotificationsModal,
   RatingDialog,
   SupportTicketsModal,
+  mergeLiveArticles,
 } from './components/AboutSupportModals';
 import { AppDownloadsView } from './components/AppDownloadsView';
 import { BeautySalonView } from './components/BeautySalonView';
@@ -377,7 +377,7 @@ export default function App() {
     if (activeView === 'management' || activeView === 'hamkar-panel') {
       return;
     }
-    const failsafe = window.setTimeout(() => setInitialLoading(false), 4000);
+    const failsafe = window.setTimeout(() => setInitialLoading(false), 12000);
     runLiveSync(phone);
     const timer = window.setInterval(() => {
       runLiveSync(phone);
@@ -778,12 +778,20 @@ export default function App() {
     }
   }, [phone, readNotifIds, clearedNotifIds, readAllBeforeEpoch, mergedNotifications]);
 
-  // اسلایدرهای تبلیغاتی (دریافت از سرور مرکزی یا استفاده از اسلایدرهای پیش‌فرض باکیفیت)
+  const isSiteInitialLoading = initialLoading || liveState === null;
+
+  // اسلایدرهای تبلیغاتی (تا زمان دریافت پاسخ زنده سرور، اسلایدر قدیمی نمایش داده نمی‌شود و در حالت اسکلت دیزاین می‌ماند)
   const liveSliders: PromoSlide[] = useMemo(() => {
+    if (isSiteInitialLoading) return [];
     const raw = liveState?.sliders;
     if (Array.isArray(raw) && raw.length > 0) return raw;
     return DEFAULT_SLIDERS;
-  }, [liveState?.sliders]);
+  }, [isSiteInitialLoading, liveState?.sliders]);
+
+  const liveArticles = useMemo(
+    () => mergeLiveArticles(liveState?.publishedArticles, liveState?.deletedArticleIds),
+    [liveState?.publishedArticles, liveState?.deletedArticleIds]
+  );
 
   const ota = liveState?.otaConfig;
   const isStoreEnabled = ota?.is_online_store_enabled ?? ota?.online_store_enabled ?? true;
@@ -1224,14 +1232,14 @@ export default function App() {
         <main className="flex-1 pt-2.5 sm:pt-4 pb-24 lg:pb-10">
           <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-10">
             <AnimatePresence mode="wait">
-              {/* صفحه اصلی با Skeleton UI در زمان بارگذاری اولیه */}
-              {activeView === 'home' && initialLoading && (
+              {/* صفحه اصلی با Skeleton UI در زمان بارگذاری اولیه تا بالا آمدن کامل داده‌های سرور */}
+              {activeView === 'home' && isSiteInitialLoading && (
                 <motion.div key="view-home-skeleton" {...VIEW_TRANSITION}>
                   <HomeSkeleton />
                 </motion.div>
               )}
 
-              {activeView === 'home' && !initialLoading && (
+              {activeView === 'home' && !isSiteInitialLoading && (
                 <motion.div key="view-home" {...VIEW_TRANSITION} className="space-y-4 lg:space-y-7">
                   {/* ==================== نسخه وب‌موبایل اختصاصی آیفون (iOS Minimal Experience - lg:hidden) ==================== */}
                   <div className="lg:hidden space-y-4">
@@ -1274,6 +1282,7 @@ export default function App() {
                     {/* اسلایدر بنر با گوشه‌های گرد iOS */}
                     <HeroCarousel
                       slides={liveSliders}
+                      isLoading={isSiteInitialLoading}
                       onSlideAction={(slide) => {
                         const slug = String(slide.target_category_slug || '').trim();
                         if (slug === 'tandispay') {
@@ -1324,7 +1333,7 @@ export default function App() {
                         <div>
                           <div className="text-xs font-black">مقالات و آموزش‌ها</div>
                           <div className="text-[10px] text-slate-500 mt-0.5">
-                            {toPersianDigits(EDUCATIONAL_SEO_ARTICLES.length)} راهنمای تخصصی
+                            {toPersianDigits(liveArticles.length)} راهنمای تخصصی
                           </div>
                         </div>
                       </button>
@@ -1405,7 +1414,7 @@ export default function App() {
                       </div>
 
                       <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
-                        {EDUCATIONAL_SEO_ARTICLES.slice(0, 5).map((art) => (
+                        {liveArticles.slice(0, 5).map((art) => (
                           <button
                             key={art.id}
                             type="button"
@@ -1501,6 +1510,7 @@ export default function App() {
                     {/* اسلایدر عکس‌دار زنده متصل به سامانه مدیریت تندیس */}
                     <HeroCarousel
                       slides={liveSliders}
+                      isLoading={isSiteInitialLoading}
                       onSlideAction={(slide) => {
                         const slug = String(slide.target_category_slug || '').trim();
                         if (slug === 'tandispay') {
@@ -1615,13 +1625,13 @@ export default function App() {
                           onClick={() => handleNavigate('news')}
                           className="inline-flex items-center gap-1 text-xs font-extrabold text-[#0b5c60] hover:text-[#0a8387] cursor-pointer"
                         >
-                          <span>مشاهده همه {toPersianDigits(EDUCATIONAL_SEO_ARTICLES.length)} مقاله و آموزش</span>
+                          <span>مشاهده همه {toPersianDigits(liveArticles.length)} مقاله و آموزش</span>
                           <ArrowLeft className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
                       <div className="grid grid-cols-3 gap-4">
-                        {EDUCATIONAL_SEO_ARTICLES.slice(0, 3).map((art) => (
+                        {liveArticles.slice(0, 3).map((art) => (
                           <button
                             key={art.id}
                             type="button"
@@ -1738,9 +1748,9 @@ export default function App() {
                   </div>
 
                   {/* زیرتب ۱: کاتالوگ ۸ گروه و ۳۱ خدمت تخصصی */}
-                  {serviceSubTab === 'catalog' && initialLoading && <ServiceCatalogSkeleton />}
+                  {serviceSubTab === 'catalog' && isSiteInitialLoading && <ServiceCatalogSkeleton />}
 
-                  {serviceSubTab === 'catalog' && !initialLoading && (
+                  {serviceSubTab === 'catalog' && !isSiteInitialLoading && (
                     <div className="space-y-6">
                       {/* کارت پیگیری سفارش فعال در صورت وجود */}
                       {phone && activeOrder && (
@@ -2302,6 +2312,7 @@ export default function App() {
                 <motion.div key="view-news" {...VIEW_TRANSITION}>
                   <NewsArticlesView
                     dark={false}
+                    liveArticles={liveArticles}
                     onNavigateHome={() => handleNavigate('home')}
                     onOrderServiceClick={() => handleNavigate('services')}
                   />

@@ -114,7 +114,7 @@ const SIDEBAR_ITEMS: SidebarNavItem[] = [
   },
   { id: 'sliders', label: 'اسلایدر و بنرها', icon: ImageIcon },
   { id: 'seo', label: 'سئو و ثبت در گوگل', icon: Globe },
-  { id: 'ai_content', label: 'هوش مصنوعی تولید محتوا', icon: Sparkles },
+  { id: 'ai_content', label: 'مدیریت مقالات و هوش مصنوعی', icon: Sparkles },
   { id: 'visitors', label: 'گزارش بازدیدها و ترافیک', icon: BarChart3 },
   {
     id: 'violations',

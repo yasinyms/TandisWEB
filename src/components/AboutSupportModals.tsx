@@ -766,18 +766,143 @@ export const EDUCATIONAL_SEO_ARTICLES: EducationalArticle[] = [
   }
 ];
 
+export function calculateEducationalArticleChars(art: Partial<EducationalArticle> | null | undefined): number {
+  if (!art) return 0;
+  const parts: string[] = [
+    art.title || '',
+    art.seoSubtitle || '',
+    art.summary || '',
+    ...(Array.isArray(art.keyTakeaways) ? art.keyTakeaways : []),
+    ...(Array.isArray(art.sections)
+      ? art.sections.flatMap((s) => [
+          s?.heading || '',
+          ...(Array.isArray(s?.paragraphs) ? s.paragraphs : []),
+          ...(Array.isArray(s?.bullets) ? s.bullets : [])
+        ])
+      : []),
+    ...(Array.isArray(art.faqs)
+      ? art.faqs.flatMap((f) => [f?.question || '', f?.answer || ''])
+      : [])
+  ];
+  return parts.join(' ').trim().length;
+}
+
+const CLIENT_UNIQUE_ARTICLE_COVERS: string[] = [
+  'https://images.unsplash.com/photo-1581092918056-0c4c3acd3789?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1504328345606-18bbc8c9d7d1?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1581092335397-9583fe92d232?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1517524008697-84bbe3c3fd98?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1486262715619-67b85e0b08d3?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1619642751034-765dfdf7c58e?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1527515637462-cff94eecc1ac?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1563453392212-326f5e854473?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1512290900672-1f04d44a4d56?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1581092580497-e0d23cbdf1dc?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1621905252507-b35492cc74b4?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1558618666-fcd25c85cd64?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1530124566582-a618bc2615dc?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1556911220-e15b29be8c8f?auto=format&fit=crop&w=1200&q=80'
+];
+
+export function mergeLiveArticles(
+  publishedArticles?: Array<Record<string, any>> | null,
+  deletedArticleIds?: string[] | null
+): EducationalArticle[] {
+  const deletedSet = new Set((deletedArticleIds || []).map(String));
+  const customMap = new Map<string, EducationalArticle>();
+
+  if (Array.isArray(publishedArticles)) {
+    for (const raw of publishedArticles) {
+      if (!raw || typeof raw !== 'object') continue;
+      const id = String(raw.id || '').trim();
+      if (!id || deletedSet.has(id)) continue;
+      const normalized: EducationalArticle = {
+        id,
+        slug: String(raw.slug || id),
+        contentType: raw.contentType === 'ARTICLE' ? 'ARTICLE' : 'TUTORIAL',
+        title: String(raw.title || 'مقاله تخصصی تندیس'),
+        seoSubtitle: String(raw.seoSubtitle || raw.summary || raw.title || ''),
+        category: String(raw.category || 'آموزش‌های گام‌به‌گام'),
+        readingTimeMin: Math.max(2, Number(raw.readingTimeMin) || 5),
+        publishDateJalali: String(raw.publishDateJalali || 'آذر ۱۴۰۵'),
+        author: String(raw.author || 'تحریریه فنی و تخصصی تندیس'),
+        coverImage: String(raw.coverImage || '').trim(),
+        keywords: Array.isArray(raw.keywords) ? raw.keywords.map(String) : ['تندیس', 'خدمات در محل'],
+        summary: String(raw.summary || raw.seoSubtitle || ''),
+        keyTakeaways: Array.isArray(raw.keyTakeaways) ? raw.keyTakeaways.map(String) : [],
+        sections: Array.isArray(raw.sections)
+          ? raw.sections.map((s: any) => ({
+              heading: String(s?.heading || 'بخش آموزشی'),
+              paragraphs: Array.isArray(s?.paragraphs) ? s.paragraphs.map(String) : [],
+              ...(Array.isArray(s?.bullets) ? { bullets: s.bullets.map(String) } : {})
+            }))
+          : [],
+        faqs: Array.isArray(raw.faqs)
+          ? raw.faqs.map((f: any) => ({
+              question: String(f?.question || ''),
+              answer: String(f?.answer || '')
+            }))
+          : []
+      };
+      customMap.set(id, normalized);
+    }
+  }
+
+  // ابتدا مقالات پایه (در صورت ویرایش، نسخه ویرایش‌شده و در صورت حذف، فیلترشده) تصاویر پایه خود را رزرو می‌کنند
+  const defaultIds = new Set(EDUCATIONAL_SEO_ARTICLES.map((a) => a.id));
+  const remainingDefaultArticles = EDUCATIONAL_SEO_ARTICLES.filter((a) => !deletedSet.has(a.id)).map(
+    (a) => ({ ...(customMap.get(a.id) || a) })
+  );
+
+  const usedCovers = new Set<string>();
+  for (const defArt of remainingDefaultArticles) {
+    if (defArt.coverImage && !usedCovers.has(defArt.coverImage)) {
+      usedCovers.add(defArt.coverImage);
+    }
+  }
+
+  // مقالات جدید تولیدشده با هوش مصنوعی یا سفارشی در صدر قرار می‌گیرند و تصویر غیرتکراری دریافت می‌کنند
+  const brandNewArticles: EducationalArticle[] = [];
+  let fallbackIdx = 0;
+  for (const [id, art] of customMap.entries()) {
+    if (!defaultIds.has(id)) {
+      let cover = art.coverImage;
+      const isCustomDataUri = cover.startsWith('data:image/');
+      if (!cover || (!isCustomDataUri && usedCovers.has(cover))) {
+        const candidate = CLIENT_UNIQUE_ARTICLE_COVERS.find((u) => !usedCovers.has(u));
+        cover =
+          candidate ||
+          `${CLIENT_UNIQUE_ARTICLE_COVERS[fallbackIdx % CLIENT_UNIQUE_ARTICLE_COVERS.length]}&uid=${encodeURIComponent(id)}`;
+        fallbackIdx++;
+      }
+      usedCovers.add(cover);
+      brandNewArticles.push({ ...art, coverImage: cover });
+    }
+  }
+
+  return [...brandNewArticles, ...remainingDefaultArticles];
+}
+
 export const NewsArticlesView: React.FC<{
   dark: boolean;
+  liveArticles?: EducationalArticle[];
   onNavigateHome: () => void;
   onOrderServiceClick?: () => void;
-}> = ({ dark, onNavigateHome, onOrderServiceClick }) => {
+}> = ({ dark, liveArticles, onNavigateHome, onOrderServiceClick }) => {
+  const allArticles = liveArticles && liveArticles.length > 0 ? liveArticles : EDUCATIONAL_SEO_ARTICLES;
   const [selectedCategory, setSelectedCategory] = useState<string>('همه مقالات');
   const [activeArticleId, setActiveArticleId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
     const slugParam = params.get('article');
     if (slugParam) {
-      const found = EDUCATIONAL_SEO_ARTICLES.find((a) => a.slug === slugParam || a.id === slugParam);
+      const found = allArticles.find((a) => a.slug === slugParam || a.id === slugParam);
       if (found) return found.id;
     }
     return null;
@@ -799,13 +924,13 @@ export const NewsArticlesView: React.FC<{
 
   const filteredArticles =
     selectedCategory === 'همه مقالات'
-      ? EDUCATIONAL_SEO_ARTICLES
+      ? allArticles
       : selectedCategory === 'آموزش‌های گام‌به‌گام'
-      ? EDUCATIONAL_SEO_ARTICLES.filter((a) => a.category === 'آموزش‌های گام‌به‌گام' || a.contentType === 'TUTORIAL')
-      : EDUCATIONAL_SEO_ARTICLES.filter((a) => a.category === selectedCategory);
+      ? allArticles.filter((a) => a.category === 'آموزش‌های گام‌به‌گام' || a.contentType === 'TUTORIAL')
+      : allArticles.filter((a) => a.category === selectedCategory);
 
   const activeArticle = activeArticleId
-    ? EDUCATIONAL_SEO_ARTICLES.find((a) => a.id === activeArticleId) || null
+    ? allArticles.find((a) => a.id === activeArticleId) || null
     : null;
 
   // تزریق خودکار Schema.org (BlogPosting + FAQPage + HowTo) و متاتگ‌های سئو برای مقالات و آموزش‌ها
@@ -892,7 +1017,7 @@ export const NewsArticlesView: React.FC<{
         '@context': 'https://schema.org',
         '@type': 'ItemList',
         name: 'فهرست مقالات و آموزش‌های تخصصی تندیس (tandiis.com)',
-        itemListElement: EDUCATIONAL_SEO_ARTICLES.map((art, idx) => ({
+        itemListElement: allArticles.map((art, idx) => ({
           '@type': 'ListItem',
           position: idx + 1,
           url: `https://tandiis.com/news?article=${art.slug}`,
@@ -908,7 +1033,7 @@ export const NewsArticlesView: React.FC<{
         metaDescEl.setAttribute('content', prevDesc);
       }
     };
-  }, [activeArticle]);
+  }, [activeArticle, allArticles]);
 
   if (activeArticle) {
     return (

@@ -57,7 +57,12 @@ import {
   saveViolationAdmin,
   sendNotificationAdmin
 } from '../../services/adminApi';
-import { EDUCATIONAL_SEO_ARTICLES } from '../AboutSupportModals';
+import {
+  EDUCATIONAL_SEO_ARTICLES,
+  calculateEducationalArticleChars,
+  mergeLiveArticles,
+  type EducationalArticle
+} from '../AboutSupportModals';
 import { formatToman, toPersianDigits } from '../../services/tandisDefaults';
 
 interface CommsSystemProps {
@@ -3918,28 +3923,342 @@ export const AdminSeoView: React.FC<CommsSystemProps> = ({
   );
 };
 
+const ADMIN_FALLBACK_UNIQUE_IMAGES: string[] = [
+  'https://images.unsplash.com/photo-1581092918056-0c4c3acd3789?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1504328345606-18bbc8c9d7d1?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1581092335397-9583fe92d232?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1517524008697-84bbe3c3fd98?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1486262715619-67b85e0b08d3?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1619642751034-765dfdf7c58e?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1527515637462-cff94eecc1ac?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1563453392212-326f5e854473?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1512290900672-1f04d44a4d56?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1581092580497-e0d23cbdf1dc?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1621905252507-b35492cc74b4?auto=format&fit=crop&w=1200&q=80',
+  'https://images.unsplash.com/photo-1558618666-fcd25c85cd64?auto=format&fit=crop&w=1200&q=80'
+];
+
 export const AdminAiContentView: React.FC<CommsSystemProps> = ({
   data,
   globalQuery,
   onRefresh,
   onToast
 }) => {
+  // دو صفحه مستقل: LIST (صفحه لیست مقالات) و EDITOR (صفحه مجزای تولید و افزودن مقاله)
+  const [pageMode, setPageMode] = useState<'LIST' | 'EDITOR'>('LIST');
+  const [listStatusTab, setListStatusTab] = useState<'ALL' | 'PUBLISHED' | 'DRAFT'>('ALL');
   const [aiTopic, setAiTopic] = useState('');
   const [aiCategory, setAiCategory] = useState('آموزش‌های گام‌به‌گام');
   const [aiContentType, setAiContentType] = useState<'TUTORIAL' | 'ARTICLE'>('TUTORIAL');
+  const [targetCharCount, setTargetCharCount] = useState<number>(2500);
   const [generatingAi, setGeneratingAi] = useState(false);
-  const [generatedAiArticle, setGeneratedAiArticle] = useState<any | null>(null);
-  const [publishingAi, setPublishingAi] = useState(false);
+  const [generatingCoverAi, setGeneratingCoverAi] = useState(false);
+  const [imageSourceMode, setImageSourceMode] = useState<'AI' | 'COMPUTER'>('AI');
+  const [editingArticle, setEditingArticle] = useState<(EducationalArticle & { status?: 'PUBLISHED' | 'DRAFT' }) | null>(null);
+  const [savingMode, setSavingMode] = useState<'NONE' | 'PUBLISH' | 'DRAFT'>('NONE');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [publishingDraftId, setPublishingDraftId] = useState<string | null>(null);
+  const [localSearch, setLocalSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
 
-  const handleGenerateAiArticle = async () => {
-    if (!aiTopic.trim()) {
-      onToast('لطفاً موضوع مقاله یا آموزش مورد نظر را وارد کنید.');
+  const publishedArticles = useMemo(() => {
+    return mergeLiveArticles(data.publishedArticles, data.deletedArticleIds).map((art) => ({
+      ...art,
+      status: 'PUBLISHED' as const
+    }));
+  }, [data.publishedArticles, data.deletedArticleIds]);
+
+  const draftArticles = useMemo(() => {
+    const rawDrafts = Array.isArray(data.draftArticles) ? data.draftArticles : [];
+    const deletedSet = new Set((data.deletedArticleIds || []).map(String));
+    const list: Array<EducationalArticle & { status: 'DRAFT' }> = [];
+    for (const raw of rawDrafts) {
+      if (!raw || typeof raw !== 'object') continue;
+      const id = String(raw.id || '').trim();
+      if (!id || deletedSet.has(id)) continue;
+      list.push({
+        id,
+        slug: String(raw.slug || id),
+        contentType: raw.contentType === 'ARTICLE' ? 'ARTICLE' : 'TUTORIAL',
+        title: String(raw.title || 'پیش‌نویس مقاله تندیس'),
+        seoSubtitle: String(raw.seoSubtitle || raw.summary || raw.title || ''),
+        category: String(raw.category || 'آموزش‌های گام‌به‌گام'),
+        readingTimeMin: Math.max(2, Number(raw.readingTimeMin) || 5),
+        publishDateJalali: String(raw.publishDateJalali || 'آذر ۱۴۰۵'),
+        author: String(raw.author || 'تحریریه فنی سوپراپلیکیشن تندیس'),
+        coverImage:
+          String(raw.coverImage || '').trim() ||
+          ADMIN_FALLBACK_UNIQUE_IMAGES[0],
+        keywords: Array.isArray(raw.keywords) ? raw.keywords.map(String) : ['تندیس', 'خدمات در محل'],
+        summary: String(raw.summary || ''),
+        keyTakeaways: Array.isArray(raw.keyTakeaways) ? raw.keyTakeaways.map(String) : [],
+        sections: Array.isArray(raw.sections)
+          ? raw.sections.map((s: any) => ({
+              heading: String(s?.heading || 'بخش آموزشی'),
+              paragraphs: Array.isArray(s?.paragraphs) ? s.paragraphs.map(String) : [],
+              ...(Array.isArray(s?.bullets) ? { bullets: s.bullets.map(String) } : {})
+            }))
+          : [],
+        faqs: Array.isArray(raw.faqs)
+          ? raw.faqs.map((f: any) => ({
+              question: String(f?.question || ''),
+              answer: String(f?.answer || '')
+            }))
+          : [],
+        status: 'DRAFT'
+      });
+    }
+    return list;
+  }, [data.draftArticles, data.deletedArticleIds]);
+
+  const allCombinedArticles = useMemo(() => {
+    return [...draftArticles, ...publishedArticles];
+  }, [draftArticles, publishedArticles]);
+
+  const allUsedCoverUrls = useMemo(() => {
+    const urls = new Set<string>();
+    for (const art of allCombinedArticles) {
+      if (art.coverImage) urls.add(art.coverImage);
+    }
+    return Array.from(urls);
+  }, [allCombinedArticles]);
+
+  const pickUnusedLocalCover = (currentEditId?: string): string => {
+    const used = new Set<string>();
+    for (const art of allCombinedArticles) {
+      if (art.id !== currentEditId && art.coverImage) {
+        used.add(art.coverImage);
+      }
+    }
+    const found = ADMIN_FALLBACK_UNIQUE_IMAGES.find((u) => !used.has(u));
+    return (
+      found ||
+      `${ADMIN_FALLBACK_UNIQUE_IMAGES[Date.now() % ADMIN_FALLBACK_UNIQUE_IMAGES.length]}&t=${Date.now()}`
+    );
+  };
+
+  const filteredArticles = useMemo(() => {
+    const q = (localSearch || globalQuery || '').trim().toLowerCase();
+    return allCombinedArticles.filter((art) => {
+      if (listStatusTab === 'PUBLISHED' && art.status !== 'PUBLISHED') return false;
+      if (listStatusTab === 'DRAFT' && art.status !== 'DRAFT') return false;
+      if (categoryFilter !== 'ALL' && art.category !== categoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = `${art.title} ${art.seoSubtitle || ''} ${art.summary} ${art.category} ${(art.keywords || []).join(' ')}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [allCombinedArticles, listStatusTab, categoryFilter, localSearch, globalQuery]);
+
+  const editingCharCount = useMemo(() => {
+    if (!editingArticle) return 0;
+    return calculateEducationalArticleChars(editingArticle);
+  }, [editingArticle]);
+
+  // باز کردن صفحه مجزای «تولید / افزودن مقاله جدید»
+  const handleOpenNewArticlePage = (initialType: 'TUTORIAL' | 'ARTICLE' = 'TUTORIAL') => {
+    const slugId = `article-${Date.now()}`;
+    const uniqueCover = pickUnusedLocalCover(slugId);
+    setAiContentType(initialType);
+    setImageSourceMode('AI');
+    setAiTopic('');
+    const newArt: EducationalArticle & { status?: 'PUBLISHED' | 'DRAFT' } = {
+      id: slugId,
+      slug: slugId,
+      title: '',
+      seoSubtitle: '',
+      category: aiCategory || 'آموزش‌های گام‌به‌گام',
+      contentType: initialType,
+      readingTimeMin: 5,
+      publishDateJalali: new Intl.DateTimeFormat('fa-IR', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric'
+      }).format(new Date()),
+      author: 'تحریریه فنی سوپراپلیکیشن تندیس',
+      coverImage: uniqueCover,
+      keywords: ['تندیس', 'خدمات در محل', 'آموزش تخصصی'],
+      summary: '',
+      keyTakeaways: [
+        'نکته کلیدی اول در بررسی، ایمنی و عیب‌یابی استاندارد',
+        'نکته کلیدی دوم جهت افزایش طول عمر و کاهش هزینه‌ها'
+      ],
+      sections:
+        initialType === 'TUTORIAL'
+          ? [
+              {
+                heading: 'گام اول: بررسی اولیه و آماده‌سازی ایمن',
+                paragraphs: [
+                  'در گام نخست، وضعیت کلی را بررسی کرده و نکات ایمنی را پیش از شروع کار رعایت نمایید.'
+                ],
+                bullets: ['نکته کلیدی گام اول توسط متخصصین تندیس']
+              },
+              {
+                heading: 'گام دوم: اجرای مرحله‌به‌مرحله و تست نهایی',
+                paragraphs: [
+                  'در گام دوم، مراحل اجرایی را طبق دستورالعمل استاندارد انجام داده و عملکرد صحیح را تست کنید.'
+                ],
+                bullets: ['اطمینان از عملکرد بی‌نقص پس از پایان گام دوم']
+              }
+            ]
+          : [
+              {
+                heading: 'مقدمه و تحلیل جامع موضوع',
+                paragraphs: [
+                  'متن کامل بخش اول مقاله تخصصی را در این قسمت بنویسید یا با هوش مصنوعی در کادر بالا تولید کنید.'
+                ],
+                bullets: ['نکته تخصصی کارشناسان سوپراپلیکیشن تندیس']
+              }
+            ],
+      faqs: [
+        {
+          question: 'چگونه درخواست متخصص تندیس را در محل ثبت کنیم؟',
+          answer:
+            'کافی است از صفحه اصلی سوپراپلیکیشن تندیس خدمت مورد نظر را انتخاب کنید تا نزدیک‌ترین متخصص مجاز به محل شما اعزام شود.'
+        }
+      ],
+      status: 'DRAFT'
+    };
+    setEditingArticle(newArt);
+    setPageMode('EDITOR');
+  };
+
+  // تغییر قابلیت مقاله بین «۱. نگارش گام‌به‌گام» و «۲. نگارش معمولی»
+  const handleSelectWritingCapability = (type: 'TUTORIAL' | 'ARTICLE') => {
+    setAiContentType(type);
+    if (!editingArticle) return;
+    const updatedSections = (editingArticle.sections || []).map((sec, idx) => {
+      const cleanHeading = String(sec.heading || '').replace(/^(گام\s+[^\s:]+\s*:\s*|بخش\s+[^\s:]+\s*:\s*)/, '');
+      if (type === 'TUTORIAL') {
+        return {
+          ...sec,
+          heading: `گام ${toPersianDigits(idx + 1)}: ${cleanHeading || 'شرح مرحله اجرایی'}`
+        };
+      }
+      return {
+        ...sec,
+        heading: cleanHeading || `بخش ${toPersianDigits(idx + 1)}: تحلیل تخصصی`
+      };
+    });
+    setEditingArticle({
+      ...editingArticle,
+      contentType: type,
+      category: type === 'TUTORIAL' ? 'آموزش‌های گام‌به‌گام' : editingArticle.category,
+      sections: updatedSections
+    });
+  };
+
+  // انتخاب عکس مقاله از کامپیوتر کاربر (فشرده‌سازی استاندارد روی Canvas)
+  const handleComputerImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingArticle) return;
+    if (!file.type.startsWith('image/')) {
+      onToast('لطفاً یک فایل تصویری معتبر (JPG, PNG, WEBP) از کامپیوتر انتخاب کنید.');
       return;
     }
-    setGeneratingAi(true);
-    setGeneratedAiArticle(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const maxW = 1200;
+        const maxH = 675;
+        let width = img.width || 1200;
+        let height = img.height || 675;
+        if (width > maxW) {
+          height = Math.round((height * maxW) / width);
+          width = maxW;
+        }
+        if (height > maxH) {
+          width = Math.round((width * maxH) / height);
+          height = maxH;
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+          setEditingArticle((prev) => (prev ? { ...prev, coverImage: dataUrl } : prev));
+          setImageSourceMode('COMPUTER');
+          onToast('تصویر انتخابی از کامپیوتر با موفقیت روی مقاله قرار گرفت.');
+        }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  // تولید تصویر غیرتکراری با هوش مصنوعی برای مقاله
+  const handleGenerateAiCoverImage = async (styleMode: 'PHOTO' | 'GRAPHIC' = 'PHOTO') => {
+    if (!editingArticle) return;
+    setGeneratingCoverAi(true);
     try {
       const token = getAdminToken();
+      const topicForImage =
+        aiTopic.trim() || editingArticle.title?.trim() || editingArticle.category || 'خدمات تخصصی تندیس';
+      const excludeList = Array.from(
+        new Set([...allUsedCoverUrls, editingArticle.coverImage].filter(Boolean))
+      );
+      const resp = await fetch('/api/admin/seo/ai-generate-image', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          topic: topicForImage,
+          category: editingArticle.category || aiCategory,
+          styleMode,
+          excludeUrls: excludeList
+        })
+      });
+      const dataJson = await resp.json();
+      if (!resp.ok || dataJson.ok === false || !dataJson.coverImage) {
+        throw new Error(dataJson.message || 'خطا در تولید تصویر با هوش مصنوعی');
+      }
+      setEditingArticle((prev) =>
+        prev ? { ...prev, coverImage: String(dataJson.coverImage) } : prev
+      );
+      setImageSourceMode('AI');
+      onToast(
+        styleMode === 'GRAPHIC'
+          ? 'کاور گرافیکی اختصاصی و غیرتکراری با هوش مصنوعی طراحی شد.'
+          : 'تصویر شاخص جدید و غیرتکراری با هوش مصنوعی برای مقاله انتخاب شد.'
+      );
+    } catch (err: any) {
+      const fallbackUrl = pickUnusedLocalCover(editingArticle.id);
+      setEditingArticle((prev) => (prev ? { ...prev, coverImage: fallbackUrl } : prev));
+      onToast(err.message || 'تصویر جایگزین غیرتکراری تخصیص یافت.');
+    } finally {
+      setGeneratingCoverAi(false);
+    }
+  };
+
+  // تولید متن مقاله با هوش مصنوعی در صفحه ساخت مقاله (بدون انتشار خودکار تا کاربر روی دکمه ذخیره و ارسال روی سایت بزند)
+  const handleGenerateAiArticleText = async () => {
+    const topicToGenerate = aiTopic.trim() || editingArticle?.title?.trim() || '';
+    if (!topicToGenerate) {
+      onToast('لطفاً موضوع یا عنوان مقاله را برای تولید با هوش مصنوعی وارد کنید.');
+      return;
+    }
+    const cleanTargetChars = Math.max(400, Math.min(20000, Number(targetCharCount) || 2500));
+    setGeneratingAi(true);
+    try {
+      const token = getAdminToken();
+      const keepComputerImage =
+        imageSourceMode === 'COMPUTER' &&
+        editingArticle?.coverImage &&
+        editingArticle.coverImage.startsWith('data:image/');
+      const excludeList = Array.from(
+        new Set([...allUsedCoverUrls, editingArticle?.coverImage || ''].filter(Boolean))
+      );
       const resp = await fetch('/api/admin/seo/ai-generate-article', {
         method: 'POST',
         headers: {
@@ -3947,17 +4266,31 @@ export const AdminAiContentView: React.FC<CommsSystemProps> = ({
           Authorization: `Bearer ${token}`
         },
         body: JSON.stringify({
-          topic: aiTopic.trim(),
-          category: aiCategory,
-          contentType: aiContentType
+          topic: topicToGenerate,
+          category: editingArticle?.category || aiCategory,
+          contentType: editingArticle?.contentType || aiContentType,
+          targetCharCount: cleanTargetChars,
+          autoPublish: false,
+          coverImage: keepComputerImage ? editingArticle?.coverImage : '',
+          excludeUrls: excludeList
         })
       });
       const dataJson = await resp.json();
-      if (!resp.ok || dataJson.ok === false) {
-        throw new Error(dataJson.message || 'خطا در تولید مقاله توسط هوش مصنوعی');
+      if (!resp.ok || dataJson.ok === false || !dataJson.article) {
+        throw new Error(dataJson.message || 'خطا در تولید متن مقاله توسط هوش مصنوعی');
       }
-      setGeneratedAiArticle(dataJson.article);
-      onToast('مقاله سئو شده با موفقیت توسط هوش مصنوعی تولید شد. امکان ویرایش دستی و انتشار فراهم است.');
+      const generated = dataJson.article;
+      setEditingArticle((prev) => ({
+        ...generated,
+        id: prev?.id && !String(prev.id).startsWith('article-') ? prev.id : generated.id,
+        slug: prev?.slug && !String(prev.slug).startsWith('article-') ? prev.slug : generated.slug,
+        coverImage: keepComputerImage ? prev!.coverImage : generated.coverImage,
+        status: prev?.status || 'DRAFT'
+      }));
+      const actualChars = calculateEducationalArticleChars(generated);
+      onToast(
+        `متن مقاله (${toPersianDigits(actualChars.toLocaleString())} کاراکتر) با هوش مصنوعی تولید شد. اکنون می‌توانید روی «ذخیره و ارسال روی سایت» یا «ذخیره» کلیک کنید.`
+      );
     } catch (err: any) {
       onToast(err.message || 'خطا در ارتباط با سرویس هوش مصنوعی');
     } finally {
@@ -3965,12 +4298,88 @@ export const AdminAiContentView: React.FC<CommsSystemProps> = ({
     }
   };
 
-  const handleApproveAiArticle = async (articleId: string) => {
-    setPublishingAi(true);
+  // ذخیره مقاله: publish = true («ذخیره و ارسال روی سایت») یا publish = false («ذخیره» پیش‌نویس)
+  const handleSaveArticleAction = async (publishToSite: boolean) => {
+    if (!editingArticle) return;
+    if (!editingArticle.title?.trim()) {
+      onToast('لطفاً عنوان مقاله را وارد کنید یا با هوش مصنوعی متن مقاله را تولید نمایید.');
+      return;
+    }
+    setSavingMode(publishToSite ? 'PUBLISH' : 'DRAFT');
     try {
       const token = getAdminToken();
-      // First save any manual edits back if needed or approve
-      const resp = await fetch('/api/admin/seo/approve-ai-article', {
+      const resp = await fetch('/api/admin/seo/save-article', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          article: {
+            ...editingArticle,
+            contentType: editingArticle.contentType || aiContentType
+          },
+          publish: publishToSite
+        })
+      });
+      const dataJson = await resp.json();
+      if (!resp.ok || dataJson.ok === false) {
+        throw new Error(dataJson.message || 'خطا در ذخیره مقاله');
+      }
+      await onRefresh();
+      const chars = calculateEducationalArticleChars(dataJson.article);
+      if (publishToSite) {
+        onToast(
+          `مقاله «${dataJson.article.title}» (${toPersianDigits(chars.toLocaleString())} کاراکتر) با تصویر غیرتکراری ذخیره شد و مستقیماً روی وب‌سایت قرار گرفت.`
+        );
+      } else {
+        onToast(
+          `مقاله «${dataJson.article.title}» به عنوان پیش‌نویس در پنل مدیریت ذخیره شد.`
+        );
+      }
+      setEditingArticle(null);
+      setPageMode('LIST');
+    } catch (err: any) {
+      onToast(err.message || 'خطا در ذخیره مقاله');
+    } finally {
+      setSavingMode('NONE');
+    }
+  };
+
+  // انتشار مستقیم یک پیش‌نویس از صفحه لیست روی سایت
+  const handleQuickPublishDraft = async (art: EducationalArticle) => {
+    setPublishingDraftId(art.id);
+    try {
+      const token = getAdminToken();
+      const resp = await fetch('/api/admin/seo/save-article', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          article: art,
+          publish: true
+        })
+      });
+      const dataJson = await resp.json();
+      if (!resp.ok || dataJson.ok === false) {
+        throw new Error(dataJson.message || 'خطا در ارسال مقاله روی سایت');
+      }
+      await onRefresh();
+      onToast(`مقاله «${art.title}» مستقیماً روی وب‌سایت منتشر شد.`);
+    } catch (err: any) {
+      onToast(err.message || 'خطا در انتشار مقاله');
+    } finally {
+      setPublishingDraftId(null);
+    }
+  };
+
+  const handleDeleteArticle = async (articleId: string, title: string) => {
+    setDeletingId(articleId);
+    try {
+      const token = getAdminToken();
+      const resp = await fetch('/api/admin/seo/delete-ai-article', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -3980,197 +4389,951 @@ export const AdminAiContentView: React.FC<CommsSystemProps> = ({
       });
       const dataJson = await resp.json();
       if (!resp.ok || dataJson.ok === false) {
-        throw new Error(dataJson.message || 'خطا در تایید و انتشار مقاله');
+        throw new Error(dataJson.message || 'خطا در حذف مقاله');
       }
-      onToast('مقاله با موفقیت تایید شد و به طور زنده در سایت و نقشه گوگل منتشر گردید.');
-      setGeneratedAiArticle(null);
+      if (editingArticle?.id === articleId) {
+        setEditingArticle(null);
+        setPageMode('LIST');
+      }
       await onRefresh();
+      onToast(`مقاله «${title}» حذف شد.`);
     } catch (err: any) {
-      onToast(err.message || 'خطا در انتشار مقاله');
+      onToast(err.message || 'خطا در حذف مقاله');
     } finally {
-      setPublishingAi(false);
+      setDeletingId(null);
     }
   };
 
-  return (
-    <div className="space-y-5">
-      <div className="bg-gradient-to-l from-[#0E4D3B] via-[#115e48] to-[#146C53] rounded-2xl p-5 text-white shadow-md">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-            <Sparkles className="w-6 h-6 text-[#f2a900]" />
-          </div>
-          <div className="space-y-1">
-            <h2 className="text-base sm:text-lg font-black">
-              هوش مصنوعی تولید مقالات و آموزش‌های سئو شده (Gemini AI Content Generator)
-            </h2>
-            <p className="text-xs text-emerald-100/90 leading-relaxed">
-              تولید خودکار مقالات آموزشی تخصصی، راهنمای گام‌به‌گام (HowTo)، پرسش‌های متداول (FAQ) با قابلیت ویرایش دستی کامل قبل از انتشار در دامنه <span dir="ltr">tandiis.com</span>.
-            </p>
-          </div>
-        </div>
-      </div>
+  // ==================== صفحه دوم (EDITOR): صفحه مجزای تولید و افزودن مقاله ====================
+  if (pageMode === 'EDITOR' && editingArticle) {
+    const isStepByStep = editingArticle.contentType === 'TUTORIAL';
+    return (
+      <div className="space-y-5">
+        {/* نوار بالای صفحه تولید و افزودن مقاله */}
+        <div className="bg-gradient-to-l from-[#0E4D3B] via-[#115e48] to-[#146C53] rounded-2xl p-5 text-white shadow-md">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                <Sparkles className="w-6 h-6 text-[#f2a900]" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-black">
+                    صفحه تولید و افزودن مقاله (مجهز به هوش مصنوعی و ۲ قابلیت نگارش)
+                  </h2>
+                  <span className="rounded-lg bg-[#f2a900] text-[#12292c] px-2.5 py-0.5 text-[11px] font-black">
+                    {toPersianDigits(editingCharCount.toLocaleString())} کاراکتر
+                  </span>
+                </div>
+                <p className="text-xs text-emerald-100/95 leading-relaxed">
+                  در این صفحه می‌توانید مقاله را به ۲ صورت «گام‌به‌گام» یا «معمولی» بنویسید، تصویر غیرتکراری از کامپیوتر یا هوش مصنوعی انتخاب کنید و مستقیماً روی سایت بفرستید.
+                </p>
+              </div>
+            </div>
 
-      <div className="bg-white rounded-2xl border border-[#dfece8] p-5 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="space-y-1.5 md:col-span-2">
-            <label className="block text-xs font-extrabold text-[#1d3b37]">موضوع مقاله یا آموزش مورد نظر</label>
-            <input
-              type="text"
-              value={aiTopic}
-              onChange={(e) => setAiTopic(e.target.value)}
-              placeholder="مثلاً: راهنمای عیب‌یابی و سرویس پکیج دیواری در منزل"
-              className="w-full rounded-xl border border-[#d6e5e0] bg-[#fcfefd] px-3.5 py-2.5 text-xs font-bold focus:outline-none focus:border-[#0E4D3B]"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-xs font-extrabold text-[#1d3b37]">دسته‌بندی</label>
-            <select
-              value={aiCategory}
-              onChange={(e) => setAiCategory(e.target.value)}
-              className="w-full rounded-xl border border-[#d6e5e0] bg-[#fcfefd] px-3.5 py-2.5 text-xs font-bold focus:outline-none focus:border-[#0E4D3B]"
-            >
-              <option value="آموزش‌های گام‌به‌گام">آموزش‌های گام‌به‌گام</option>
-              <option value="فنی و لوازم خانگی">فنی و لوازم خانگی</option>
-              <option value="امداد و خودرو">امداد و خودرو</option>
-              <option value="نظافت و منزل">نظافت و منزل</option>
-            </select>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-xs font-extrabold text-[#1d3b37]">نوع محتوا (Schema)</label>
-            <select
-              value={aiContentType}
-              onChange={(e) => setAiContentType(e.target.value as any)}
-              className="w-full rounded-xl border border-[#d6e5e0] bg-[#fcfefd] px-3.5 py-2.5 text-xs font-bold focus:outline-none focus:border-[#0E4D3B]"
-            >
-              <option value="TUTORIAL">آموزش گام‌به‌گام (HowTo + FAQ)</option>
-              <option value="ARTICLE">مقاله آموزشی (BlogPosting + FAQ)</option>
-            </select>
-          </div>
-
-          <div className="md:col-span-2 flex items-end">
             <button
               type="button"
-              disabled={generatingAi}
-              onClick={handleGenerateAiArticle}
-              className="w-full rounded-xl bg-[#0E4D3B] hover:bg-[#146C53] disabled:opacity-60 text-white py-3 px-5 text-xs font-black flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+              onClick={() => {
+                setEditingArticle(null);
+                setPageMode('LIST');
+              }}
+              className="rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white px-4 py-2.5 text-xs font-black flex items-center gap-1.5 cursor-pointer"
             >
-              <Sparkles className={`w-4 h-4 text-[#f2a900] ${generatingAi ? 'animate-spin' : ''}`} />
-              <span>{generatingAi ? 'در حال تولید مقاله سئو شده با هوش مصنوعی...' : 'تولید مقاله سئو شده با هوش مصنوعی'}</span>
+              <X className="w-4 h-4" />
+              <span>بازگشت به لیست مقالات</span>
             </button>
           </div>
         </div>
 
-        {generatingAi && (
-          <div className="rounded-2xl border border-dashed border-[#0E4D3B]/40 bg-[#f4f9f7] p-8 text-center space-y-3">
-            <Sparkles className="w-8 h-8 text-[#0E4D3B] animate-bounce mx-auto" />
-            <div className="text-xs font-black text-[#0E4D3B]">هوش مصنوعی در حال نگارش مقاله حرفه‌ای، سئو شده و بهینه‌سازی کلمات کلیدی است...</div>
-            <div className="text-[11px] text-[#5d7671]">لطفاً چند ثانیه صبر کنید.</div>
-          </div>
-        )}
-
-        {generatedAiArticle && (
-          <div className="rounded-2xl border border-emerald-300 bg-emerald-50/30 p-5 space-y-5 mt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200 pb-3">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                <span className="text-xs font-black text-emerald-900">پیش‌نمایش و ویرایش دستی مقاله هوش مصنوعی قبل از انتشار</span>
+        {/* بخش ۱: معرفی و انتخاب ۲ قابلیت مقاله (گام‌به‌گام یا معمولی) */}
+        <div className="bg-white rounded-2xl border-2 border-[#0E4D3B]/25 p-5 space-y-4 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#edf4f2] pb-3">
+            <div className="flex items-center gap-2">
+              <Layers className="w-5 h-5 text-[#0E4D3B]" />
+              <div>
+                <h3 className="text-sm font-black text-[#12292c]">
+                  این بخش دارای ۲ قابلیت نگارش مقاله است — نوع مقاله را انتخاب کنید:
+                </h3>
+                <p className="text-[11px] text-[#5d7671]">
+                  می‌توانید مقاله را به صورت آموزش گام‌به‌گام (مرحله‌به‌مرحله) یا به صورت مقاله معمولی (تخصصی و تحلیلی) بنویسید یا با هوش مصنوعی تولید کنید.
+                </p>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={publishingAi}
-                  onClick={() => handleApproveAiArticle(generatedAiArticle.id)}
-                  className="rounded-xl bg-[#0E4D3B] hover:bg-[#146C53] text-white px-4 py-2 text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-xs"
-                >
-                  <Check className="w-4 h-4 text-[#f2a900]" />
-                  <span>تایید نهایی و انتشار زنده در سایت و نقشه گوگل</span>
-                </button>
+            </div>
+            <span className="rounded-xl bg-emerald-50 border border-emerald-200 text-[#0E4D3B] px-3 py-1 text-xs font-black">
+              قابلیت فعال: {isStepByStep ? '۱. نگارش گام‌به‌گام' : '۲. نگارش معمولی'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* قابلیت اول: نگارش گام‌به‌گام */}
+            <button
+              type="button"
+              onClick={() => handleSelectWritingCapability('TUTORIAL')}
+              className={`text-right rounded-2xl border-2 p-4 transition cursor-pointer flex items-start gap-3.5 ${
+                isStepByStep
+                  ? 'border-[#0E4D3B] bg-[#0E4D3B]/5 shadow-xs'
+                  : 'border-[#dceae5] bg-[#fcfefd] hover:border-[#0E4D3B]/40'
+              }`}
+            >
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 font-black text-sm ${
+                  isStepByStep ? 'bg-[#0E4D3B] text-[#f2a900]' : 'bg-[#eef5f3] text-[#5d7671]'
+                }`}
+              >
+                ۱
+              </div>
+              <div className="space-y-1 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs sm:text-sm font-black text-[#12292c]">
+                    قابلیت اول: نگارش گام‌به‌گام (آموزش مرحله‌به‌مرحله)
+                  </span>
+                  {isStepByStep && (
+                    <span className="rounded-lg bg-[#0E4D3B] text-white px-2 py-0.5 text-[10px] font-black">
+                      انتخاب‌شده
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#4b635e] leading-relaxed">
+                  مناسب آموزش‌های فنی و کاربردی (گام اول، گام دوم، گام سوم...) همراه با چک‌لیست اجرایی و اسکیمای استاندارد HowTo گوگل.
+                </p>
+              </div>
+            </button>
+
+            {/* قابلیت دوم: نگارش معمولی */}
+            <button
+              type="button"
+              onClick={() => handleSelectWritingCapability('ARTICLE')}
+              className={`text-right rounded-2xl border-2 p-4 transition cursor-pointer flex items-start gap-3.5 ${
+                !isStepByStep
+                  ? 'border-[#0E4D3B] bg-[#0E4D3B]/5 shadow-xs'
+                  : 'border-[#dceae5] bg-[#fcfefd] hover:border-[#0E4D3B]/40'
+              }`}
+            >
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 font-black text-sm ${
+                  !isStepByStep ? 'bg-[#0E4D3B] text-[#f2a900]' : 'bg-[#eef5f3] text-[#5d7671]'
+                }`}
+              >
+                ۲
+              </div>
+              <div className="space-y-1 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs sm:text-sm font-black text-[#12292c]">
+                    قابلیت دوم: نگارش معمولی (مقاله تخصصی و تحلیلی)
+                  </span>
+                  {!isStepByStep && (
+                    <span className="rounded-lg bg-[#0E4D3B] text-white px-2 py-0.5 text-[10px] font-black">
+                      انتخاب‌شده
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#4b635e] leading-relaxed">
+                  مناسب مقالات تحلیلی، معرفی خدمات، راهنمای خرید و نگهداری با ساختار پاراگراف‌بندی استاندارد و اسکیمای Article گوگل.
+                </p>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        {/* بخش ۲: انتخاب عکس مقاله از کامپیوتر یا ساخت با هوش مصنوعی (بدون تکرار) */}
+        <div className="bg-white rounded-2xl border border-[#dfece8] p-5 space-y-4 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#edf4f2] pb-3">
+            <div className="flex items-center gap-2">
+              <ImageIcon className="w-5 h-5 text-[#0E4D3B]" />
+              <div>
+                <h3 className="text-sm font-black text-[#12292c]">
+                  تصویر شاخص مقاله (انتخاب از کامپیوتر یا تولید با هوش مصنوعی — بدون تکرار)
+                </h3>
+                <p className="text-[11px] text-[#5d7671]">
+                  سیستم به‌صورت خودکار تضمین می‌کند هیچ دو مقاله‌ای در سایت تصویر تکراری نداشته باشند.
+                </p>
+              </div>
+            </div>
+            <span className="rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-2.5 py-1 text-[11px] font-black">
+              تضمین عدم تکرار تصویر در سایت
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+            {/* پیش‌نمایش تصویر مقاله */}
+            <div className="lg:col-span-5">
+              <div className="relative rounded-2xl overflow-hidden border-2 border-[#d6e5e0] bg-[#12292c] aspect-16/9 shadow-xs">
+                {editingArticle.coverImage ? (
+                  <img
+                    src={editingArticle.coverImage}
+                    alt={editingArticle.title || 'تصویر شاخص مقاله'}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-xs text-white/70 font-bold">
+                    بدون تصویر
+                  </div>
+                )}
+                <div className="absolute top-2.5 right-2.5 rounded-lg bg-black/70 backdrop-blur-xs text-white px-2.5 py-1 text-[10px] font-black flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>
+                    {imageSourceMode === 'COMPUTER'
+                      ? 'آپلودشده از کامپیوتر شما'
+                      : 'تصویر غیرتکراری هوش مصنوعی'}
+                  </span>
+                </div>
               </div>
             </div>
 
-            <div className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-extrabold text-[#1d3b37]">عنوان مقاله (قابل ویرایش)</label>
+            {/* دکمه‌های انتخاب از کامپیوتر یا تولید با هوش مصنوعی */}
+            <div className="lg:col-span-7 space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* گزینه ۱: انتخاب عکس از کامپیوتر */}
+                <label className="rounded-2xl border-2 border-dashed border-[#0E4D3B]/40 bg-[#f6fbf9] hover:bg-[#eaf5f1] p-4 flex flex-col justify-between gap-2 cursor-pointer transition">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-[#0E4D3B]">
+                      ۱. انتخاب عکس از کامپیوتر
+                    </span>
+                    <ImageIcon className="w-4 h-4 text-[#0E4D3B]" />
+                  </div>
+                  <p className="text-[11px] text-[#4b635e] leading-relaxed">
+                    فایل تصویر (JPG, PNG, WEBP) را مستقیم از کامپیوتر یا گوشی خود انتخاب و بارگذاری کنید.
+                  </p>
+                  <span className="mt-1 inline-flex items-center justify-center rounded-xl bg-[#0E4D3B] text-white px-3 py-2 text-xs font-black">
+                    انتخاب فایل تصویر از کامپیوتر...
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleComputerImageUpload}
+                    className="hidden"
+                  />
+                </label>
+
+                {/* گزینه ۲: تولید تصویر با هوش مصنوعی */}
+                <div className="rounded-2xl border-2 border-[#d6e5e0] bg-[#fcfefd] p-4 flex flex-col justify-between gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-[#12292c]">
+                      ۲. ساخت تصویر با هوش مصنوعی
+                    </span>
+                    <Sparkles className="w-4 h-4 text-[#f2a900]" />
+                  </div>
+                  <p className="text-[11px] text-[#4b635e] leading-relaxed">
+                    تولید عکس تخصصی غیرتکراری متناسب با موضوع مقاله که در هیچ مقاله دیگری استفاده نشده است.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 mt-1">
+                    <button
+                      type="button"
+                      disabled={generatingCoverAi}
+                      onClick={() => handleGenerateAiCoverImage('PHOTO')}
+                      className="flex-1 rounded-xl bg-[#0E4D3B] hover:bg-[#146C53] disabled:opacity-60 text-white px-3 py-2 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Sparkles className={`w-3.5 h-3.5 text-[#f2a900] ${generatingCoverAi ? 'animate-spin' : ''}`} />
+                      <span>{generatingCoverAi ? 'در حال ساخت...' : 'عکس واقعی با هوش مصنوعی'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={generatingCoverAi}
+                      onClick={() => handleGenerateAiCoverImage('GRAPHIC')}
+                      className="rounded-xl border border-[#0E4D3B] text-[#0E4D3B] hover:bg-[#0E4D3B]/10 disabled:opacity-60 px-3 py-2 text-xs font-black cursor-pointer"
+                    >
+                      کاور گرافیکی AI
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[11px] font-extrabold text-[#5d7671]">
+                  لینک یا داده تصویر شاخص (در صورت نیاز می‌توانید لینک مستقیم هم وارد کنید):
+                </label>
                 <input
                   type="text"
-                  value={generatedAiArticle.title}
-                  onChange={(e) => setGeneratedAiArticle({ ...generatedAiArticle, title: e.target.value })}
-                  className="w-full rounded-xl border border-[#d6e5e0] bg-white px-3.5 py-2.5 text-xs font-bold text-[#12292c] focus:outline-none focus:border-[#0E4D3B]"
+                  dir="ltr"
+                  value={
+                    editingArticle.coverImage.startsWith('data:image/')
+                      ? '[تصویر اختصاصی بارگذاری‌شده / تولیدشده با هوش مصنوعی]'
+                      : editingArticle.coverImage
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value.trim();
+                    if (!val.startsWith('[')) {
+                      setEditingArticle({ ...editingArticle, coverImage: val });
+                    }
+                  }}
+                  placeholder="https://..."
+                  className="w-full rounded-xl border border-[#d6e5e0] bg-[#fcfefd] px-3 py-2 text-xs font-mono text-[#12292c] focus:outline-none focus:border-[#0E4D3B]"
                 />
               </div>
+            </div>
+          </div>
+        </div>
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-extrabold text-[#1d3b37]">خلاصه / متا دسکریپشن (قابل ویرایش)</label>
-                <textarea
-                  rows={2}
-                  value={generatedAiArticle.summary}
-                  onChange={(e) => setGeneratedAiArticle({ ...generatedAiArticle, summary: e.target.value })}
-                  className="w-full rounded-xl border border-[#d6e5e0] bg-white px-3.5 py-2.5 text-xs font-bold text-[#12292c] focus:outline-none focus:border-[#0E4D3B]"
-                />
+        {/* بخش ۳: تولید متن مقاله با هوش مصنوعی */}
+        <div className="bg-white rounded-2xl border border-[#dfece8] p-5 space-y-4 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#edf4f2] pb-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-[#0E4D3B]" />
+              <div>
+                <h3 className="text-sm font-black text-[#12292c]">
+                  تولید متن کامل مقاله با هوش مصنوعی ({isStepByStep ? 'به صورت گام‌به‌گام' : 'به صورت مقاله معمولی'})
+                </h3>
+                <p className="text-[11px] text-[#5d7671]">
+                  موضوع و تعداد کاراکتر را مشخص کنید تا هوش مصنوعی متن کامل، سرفصل‌ها و سوالات متداول را در فرم زیر بنویسد.
+                </p>
               </div>
+            </div>
+          </div>
 
-              <div className="space-y-3 pt-2">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-black text-[#12292c]">بخش‌های مقاله و پاراگراف‌ها</h4>
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="space-y-1.5 md:col-span-6">
+              <label className="block text-xs font-extrabold text-[#1d3b37]">
+                موضوع مقاله برای تولید با هوش مصنوعی
+              </label>
+              <input
+                type="text"
+                value={aiTopic}
+                onChange={(e) => setAiTopic(e.target.value)}
+                placeholder={
+                  isStepByStep
+                    ? 'مثلاً: آموزش گام به گام سرویس دوره‌ای خودرو و تعویض لنت و روغن در محل'
+                    : 'مثلاً: بررسی تخصصی مزایای سرویس دوره‌ای کولر گازی و پکیج پیش از شروع فصل'
+                }
+                className="w-full rounded-xl border border-[#d6e5e0] bg-[#fcfefd] px-3.5 py-2.5 text-xs font-bold focus:outline-none focus:border-[#0E4D3B]"
+              />
+            </div>
+
+            <div className="space-y-1.5 md:col-span-3">
+              <label className="block text-xs font-extrabold text-[#1d3b37]">
+                دسته‌بندی مقاله
+              </label>
+              <select
+                value={editingArticle.category}
+                onChange={(e) => {
+                  setAiCategory(e.target.value);
+                  setEditingArticle({ ...editingArticle, category: e.target.value });
+                }}
+                className="w-full rounded-xl border border-[#d6e5e0] bg-[#fcfefd] px-3 py-2.5 text-xs font-bold focus:outline-none focus:border-[#0E4D3B]"
+              >
+                <option value="آموزش‌های گام‌به‌گام">آموزش‌های گام‌به‌گام</option>
+                <option value="فنی و لوازم خانگی">فنی و لوازم خانگی</option>
+                <option value="امداد و خودرو">امداد و خودرو</option>
+                <option value="نظافت و منزل">نظافت و منزل</option>
+                <option value="زیبایی و سلامت">زیبایی و سلامت</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5 md:col-span-3">
+              <label className="block text-xs font-extrabold text-[#1d3b37]">
+                تعداد کاراکتر مقاله (طول متن)
+              </label>
+              <div className="relative">
+                <input
+                  type="number"
+                  min={400}
+                  max={20000}
+                  step={100}
+                  value={targetCharCount}
+                  onChange={(e) => setTargetCharCount(Number(e.target.value) || 0)}
+                  className="w-full rounded-xl border border-[#d6e5e0] bg-[#fcfefd] pl-16 pr-3.5 py-2.5 text-xs font-black text-[#0E4D3B] focus:outline-none focus:border-[#0E4D3B]"
+                />
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-[#5d7671]">
+                  کاراکتر
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-[#5d7671] ml-1">
+                انتخاب سریع تعداد کاراکتر:
+              </span>
+              {[
+                { label: 'کوتاه (۱,۲۰۰ کاراکتر)', val: 1200 },
+                { label: 'استاندارد (۲,۵۰۰ کاراکتر)', val: 2500 },
+                { label: 'جامع (۴,۰۰۰ کاراکتر)', val: 4000 },
+                { label: 'تخصصی عمیق (۶,۰۰۰ کاراکتر)', val: 6000 }
+              ].map((preset) => (
+                <button
+                  key={preset.val}
+                  type="button"
+                  onClick={() => setTargetCharCount(preset.val)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer ${
+                    targetCharCount === preset.val
+                      ? 'bg-[#0E4D3B] text-white'
+                      : 'bg-[#f2f7f5] text-[#1d3b37] hover:bg-[#e3efeb]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              disabled={generatingAi}
+              onClick={handleGenerateAiArticleText}
+              className="rounded-xl bg-[#0E4D3B] hover:bg-[#146C53] disabled:opacity-60 text-white py-3 px-6 text-xs font-black flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+            >
+              <Sparkles className={`w-4 h-4 text-[#f2a900] ${generatingAi ? 'animate-spin' : ''}`} />
+              <span>
+                {generatingAi
+                  ? `در حال نگارش متن مقاله با هوش مصنوعی (${toPersianDigits(targetCharCount.toLocaleString())} کاراکتر)...`
+                  : `تولید متن مقاله با هوش مصنوعی (${isStepByStep ? 'گام‌به‌گام' : 'معمولی'} • ${toPersianDigits((Number(targetCharCount) || 2500).toLocaleString())} کاراکتر)`}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* بخش ۴: ویرایشگر کامل متن مقاله (گام‌به‌گام یا معمولی) */}
+        <div className="bg-white rounded-2xl border border-[#dfece8] p-5 space-y-5 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#edf4f2] pb-3.5">
+            <div className="flex items-center gap-2.5">
+              <Edit3 className="w-5 h-5 text-[#0E4D3B]" />
+              <div>
+                <h3 className="text-sm font-black text-[#12292c]">
+                  متن و محتوای مقاله ({isStepByStep ? 'ساختار گام‌به‌گام' : 'ساختار مقاله معمولی'})
+                </h3>
+                <p className="text-[11px] text-[#5d7671]">
+                  می‌توانید متن تولیدشده توسط هوش مصنوعی را بازبینی و ویرایش کنید یا به صورت دستی بنویسید.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#f4f9f7] border border-[#cde2dc] px-3.5 py-1.5 text-xs font-black text-[#0E4D3B]">
+              تعداد کاراکتر فعلی: {toPersianDigits(editingCharCount.toLocaleString())} کاراکتر
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="space-y-1.5 md:col-span-2">
+              <label className="block text-xs font-extrabold text-[#1d3b37]">عنوان اصلی مقاله</label>
+              <input
+                type="text"
+                value={editingArticle.title}
+                onChange={(e) => setEditingArticle({ ...editingArticle, title: e.target.value })}
+                placeholder="عنوان کامل مقاله را وارد کنید..."
+                className="w-full rounded-xl border border-[#d6e5e0] bg-[#fcfefd] px-3.5 py-2.5 text-xs font-bold text-[#12292c] focus:outline-none focus:border-[#0E4D3B]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-extrabold text-[#1d3b37]">نویسنده / واحد تخصصی</label>
+              <input
+                type="text"
+                value={editingArticle.author || ''}
+                onChange={(e) => setEditingArticle({ ...editingArticle, author: e.target.value })}
+                className="w-full rounded-xl border border-[#d6e5e0] bg-[#fcfefd] px-3.5 py-2.5 text-xs font-bold text-[#12292c] focus:outline-none focus:border-[#0E4D3B]"
+              />
+            </div>
+
+            <div className="space-y-1.5 md:col-span-3">
+              <label className="block text-xs font-extrabold text-[#1d3b37]">
+                زیرعنوان سئو (SEO Subtitle)
+              </label>
+              <input
+                type="text"
+                value={editingArticle.seoSubtitle || ''}
+                onChange={(e) =>
+                  setEditingArticle({ ...editingArticle, seoSubtitle: e.target.value })
+                }
+                placeholder="زیرعنوان مکمل برای جذب کلیک در نتایج گوگل..."
+                className="w-full rounded-xl border border-[#d6e5e0] bg-[#fcfefd] px-3.5 py-2 text-xs font-bold text-[#12292c] focus:outline-none focus:border-[#0E4D3B]"
+              />
+            </div>
+
+            <div className="space-y-1.5 md:col-span-3">
+              <label className="block text-xs font-extrabold text-[#1d3b37]">
+                خلاصه مقاله و متا دسکریپشن گوگل
+              </label>
+              <textarea
+                rows={2}
+                value={editingArticle.summary}
+                onChange={(e) => setEditingArticle({ ...editingArticle, summary: e.target.value })}
+                placeholder="خلاصه جامع مقاله در ۲ خط..."
+                className="w-full rounded-xl border border-[#d6e5e0] bg-[#fcfefd] px-3.5 py-2.5 text-xs font-bold text-[#12292c] focus:outline-none focus:border-[#0E4D3B]"
+              />
+            </div>
+          </div>
+
+          {/* گام‌ها یا بخش‌های مقاله */}
+          <div className="space-y-3 pt-1">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-black text-[#12292c]">
+                {isStepByStep
+                  ? `گام‌های اجرایی مقاله (${toPersianDigits((editingArticle.sections || []).length)} گام)`
+                  : `بخش‌ها و متن کامل مقاله (${toPersianDigits((editingArticle.sections || []).length)} بخش)`}
+              </h4>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextIdx = (editingArticle.sections || []).length + 1;
+                  const nextSecs = [
+                    ...(editingArticle.sections || []),
+                    {
+                      heading: isStepByStep
+                        ? `گام ${toPersianDigits(nextIdx)}: عنوان گام جدید`
+                        : `عنوان بخش ${toPersianDigits(nextIdx)}`,
+                      paragraphs: ['متن کامل این قسمت را اینجا بنویسید...'],
+                      bullets: ['نکته کلیدی و اجرایی این قسمت']
+                    }
+                  ];
+                  setEditingArticle({ ...editingArticle, sections: nextSecs });
+                }}
+                className="rounded-lg bg-[#0E4D3B] text-white hover:bg-[#146C53] px-3 py-1.5 text-[11px] font-black flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{isStepByStep ? 'افزودن گام جدید' : 'افزودن بخش جدید'}</span>
+              </button>
+            </div>
+
+            {(editingArticle.sections || []).map((sec, sIdx) => (
+              <div
+                key={sIdx}
+                className="rounded-xl border border-[#d6e5e0] bg-[#fcfefd] p-4 space-y-3 shadow-2xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="rounded-md bg-[#0E4D3B] text-white px-2.5 py-1 text-[10px] font-black shrink-0">
+                    {isStepByStep
+                      ? `گام ${toPersianDigits(sIdx + 1)}`
+                      : `بخش ${toPersianDigits(sIdx + 1)}`}
+                  </span>
+                  <input
+                    type="text"
+                    value={sec.heading}
+                    onChange={(e) => {
+                      const nextSecs = editingArticle.sections.map((item, idx) =>
+                        idx === sIdx ? { ...item, heading: e.target.value } : item
+                      );
+                      setEditingArticle({ ...editingArticle, sections: nextSecs });
+                    }}
+                    className="w-full rounded-lg border border-[#d6e5e0] bg-white px-3 py-1.5 text-xs font-black text-[#12292c] focus:outline-none focus:border-[#0E4D3B]"
+                    placeholder={isStepByStep ? 'عنوان گام' : 'عنوان بخش'}
+                  />
                   <button
                     type="button"
                     onClick={() => {
-                      const nextSecs = [...(generatedAiArticle.sections || []), { heading: 'بخش جدید', paragraphs: ['متن پاراگراف...'] }];
-                      setGeneratedAiArticle({ ...generatedAiArticle, sections: nextSecs });
+                      const nextSecs = editingArticle.sections.filter((_, i) => i !== sIdx);
+                      setEditingArticle({ ...editingArticle, sections: nextSecs });
                     }}
-                    className="rounded-lg bg-[#0E4D3B]/10 text-[#0E4D3B] hover:bg-[#0E4D3B]/20 px-3 py-1 text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                    className="text-rose-600 hover:bg-rose-50 rounded-lg p-1.5 cursor-pointer shrink-0"
+                    title="حذف"
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>افزودن بخش جدید</span>
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
 
-                {generatedAiArticle.sections?.map((sec: any, sIdx: number) => (
-                  <div key={sIdx} className="rounded-xl border border-[#d6e5e0] bg-white p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <input
-                        type="text"
-                        value={sec.heading}
-                        onChange={(e) => {
-                          const nextSecs = [...generatedAiArticle.sections];
-                          nextSecs[sIdx].heading = e.target.value;
-                          setGeneratedAiArticle({ ...generatedAiArticle, sections: nextSecs });
-                        }}
-                        className="w-full rounded-lg border border-[#d6e5e0] bg-[#fcfefd] px-3 py-1.5 text-xs font-black text-[#12292c] focus:outline-none focus:border-[#0E4D3B]"
-                        placeholder="عنوان بخش"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const nextSecs = generatedAiArticle.sections.filter((_: any, i: number) => i !== sIdx);
-                          setGeneratedAiArticle({ ...generatedAiArticle, sections: nextSecs });
-                        }}
-                        className="text-rose-600 hover:text-rose-800 p-1 cursor-pointer"
-                        title="حذف بخش"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <textarea
-                      rows={3}
-                      value={sec.paragraphs?.join('\n\n') || ''}
-                      onChange={(e) => {
-                        const nextSecs = [...generatedAiArticle.sections];
-                        nextSecs[sIdx].paragraphs = e.target.value.split('\n\n').filter(Boolean);
-                        setGeneratedAiArticle({ ...generatedAiArticle, sections: nextSecs });
-                      }}
-                      className="w-full rounded-lg border border-[#d6e5e0] bg-[#fcfefd] px-3 py-2 text-xs text-[#12292c] focus:outline-none focus:border-[#0E4D3B]"
-                      placeholder="پاراگراف‌های این بخش (با خط خالی جدا شوند)"
-                    />
-                  </div>
-                ))}
+                <textarea
+                  rows={4}
+                  value={(sec.paragraphs || []).join('\n\n')}
+                  onChange={(e) => {
+                    const nextSecs = editingArticle.sections.map((item, idx) =>
+                      idx === sIdx
+                        ? {
+                            ...item,
+                            paragraphs: e.target.value
+                              .split('\n\n')
+                              .map((p) => p.trim())
+                              .filter(Boolean)
+                          }
+                        : item
+                    );
+                    setEditingArticle({ ...editingArticle, sections: nextSecs });
+                  }}
+                  className="w-full rounded-lg border border-[#d6e5e0] bg-white px-3 py-2 text-xs leading-relaxed text-[#12292c] focus:outline-none focus:border-[#0E4D3B]"
+                  placeholder="متن پاراگراف‌ها (هر پاراگراف را با یک خط خالی جدا کنید)"
+                />
               </div>
+            ))}
+          </div>
+
+          {/* سوالات متداول مقاله (FAQ) */}
+          <div className="space-y-3 pt-2 border-t border-[#edf4f2]">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-black text-[#12292c]">
+                پرسش و پاسخ‌های متداول مقاله (FAQ Schema)
+              </h4>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextFaqs = [
+                    ...(editingArticle.faqs || []),
+                    { question: 'پرسش جدید؟', answer: 'پاسخ تخصصی پرسش...' }
+                  ];
+                  setEditingArticle({ ...editingArticle, faqs: nextFaqs });
+                }}
+                className="rounded-lg bg-[#0E4D3B]/10 text-[#0E4D3B] hover:bg-[#0E4D3B]/20 px-3 py-1.5 text-[11px] font-black flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>افزودن پرسش و پاسخ</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {(editingArticle.faqs || []).map((faq, fIdx) => (
+                <div
+                  key={fIdx}
+                  className="rounded-xl border border-[#d6e5e0] bg-[#fcfefd] p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      value={faq.question}
+                      onChange={(e) => {
+                        const nextFaqs = editingArticle.faqs.map((item, idx) =>
+                          idx === fIdx ? { ...item, question: e.target.value } : item
+                        );
+                        setEditingArticle({ ...editingArticle, faqs: nextFaqs });
+                      }}
+                      className="w-full rounded-lg border border-[#d6e5e0] bg-white px-2.5 py-1.5 text-xs font-black text-[#12292c]"
+                      placeholder="عنوان سوال"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextFaqs = editingArticle.faqs.filter((_, idx) => idx !== fIdx);
+                        setEditingArticle({ ...editingArticle, faqs: nextFaqs });
+                      }}
+                      className="text-rose-600 hover:bg-rose-50 rounded-lg p-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={faq.answer}
+                    onChange={(e) => {
+                      const nextFaqs = editingArticle.faqs.map((item, idx) =>
+                        idx === fIdx ? { ...item, answer: e.target.value } : item
+                      );
+                      setEditingArticle({ ...editingArticle, faqs: nextFaqs });
+                    }}
+                    className="w-full rounded-lg border border-[#d6e5e0] bg-white px-2.5 py-1.5 text-xs text-[#12292c]"
+                    placeholder="پاسخ سوال"
+                  />
+                </div>
+              ))}
             </div>
           </div>
-        )}
+
+          {/* نوار ۳ دکمه نهایی: ۱. ذخیره و ارسال روی سایت | ۲. ذخیره | ۳. لغو */}
+          <div className="pt-4 border-t-2 border-[#dfece8] flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs font-bold text-[#4b635e]">
+              با کلیک روی <strong className="text-[#0E4D3B]">«ذخیره و ارسال روی سایت»</strong>، مقاله مستقیماً در بخش مقالات وب‌سایت منتشر می‌شود.
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* دکمه ۱: ذخیره و ارسال روی سایت */}
+              <button
+                type="button"
+                disabled={savingMode !== 'NONE'}
+                onClick={() => handleSaveArticleAction(true)}
+                className="rounded-xl bg-[#0E4D3B] hover:bg-[#146C53] disabled:opacity-60 text-white px-5 py-3 text-xs font-black flex items-center gap-2 cursor-pointer shadow-sm"
+              >
+                <Send className="w-4 h-4 text-[#f2a900]" />
+                <span>
+                  {savingMode === 'PUBLISH'
+                    ? 'در حال ارسال مستقیم روی سایت...'
+                    : 'ذخیره و ارسال روی سایت'}
+                </span>
+              </button>
+
+              {/* دکمه ۲: ذخیره (پیش‌نویس در پنل) */}
+              <button
+                type="button"
+                disabled={savingMode !== 'NONE'}
+                onClick={() => handleSaveArticleAction(false)}
+                className="rounded-xl border-2 border-[#0E4D3B] bg-emerald-50/70 hover:bg-emerald-100/70 disabled:opacity-60 text-[#0E4D3B] px-5 py-3 text-xs font-black flex items-center gap-2 cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                <span>{savingMode === 'DRAFT' ? 'در حال ذخیره...' : 'ذخیره'}</span>
+              </button>
+
+              {/* دکمه ۳: لغو */}
+              <button
+                type="button"
+                disabled={savingMode !== 'NONE'}
+                onClick={() => {
+                  setEditingArticle(null);
+                  setPageMode('LIST');
+                }}
+                className="rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 px-5 py-3 text-xs font-black flex items-center gap-1.5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+                <span>لغو</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== صفحه اول (LIST): لیست مقالات و دکمه ورود به صفحه تولید/افزودن مقاله ====================
+  return (
+    <div className="space-y-5">
+      {/* هدر مدیریت مقالات و هوش مصنوعی با دکمه بزرگ «تولید / افزودن مقاله» */}
+      <div className="bg-gradient-to-l from-[#0E4D3B] via-[#115e48] to-[#146C53] rounded-2xl p-5 text-white shadow-md">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+              <Sparkles className="w-6 h-6 text-[#f2a900]" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-base sm:text-lg font-black">
+                مدیریت مقالات و هوش مصنوعی تولید محتوا
+              </h2>
+              <p className="text-xs text-emerald-100/95 leading-relaxed">
+                دارای ۲ قابلیت نگارش («گام‌به‌گام» و «معمولی»)، انتخاب عکس از کامپیوتر یا ساخت با هوش مصنوعی (بدون تکرار تصویر) و ارسال مستقیم روی سایت.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="rounded-xl bg-white/10 border border-white/20 px-3.5 py-2 text-center">
+              <div className="text-[10px] text-emerald-100">منتشرشده روی سایت</div>
+              <div className="text-sm font-black text-[#f2a900]">
+                {toPersianDigits(publishedArticles.length)} مقاله
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-white/10 border border-white/20 px-3.5 py-2 text-center">
+              <div className="text-[10px] text-emerald-100">ذخیره‌شده (پیش‌نویس)</div>
+              <div className="text-sm font-black text-white">
+                {toPersianDigits(draftArticles.length)} مقاله
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleOpenNewArticlePage('TUTORIAL')}
+              className="rounded-xl bg-[#f2a900] hover:bg-[#ffb703] text-[#12292c] px-5 py-3 text-xs sm:text-sm font-black flex items-center gap-2 cursor-pointer shadow-sm"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span>تولید / افزودن مقاله</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* کارت راهنمای ۲ قابلیت مقاله و دسترسی سریع به صفحه تولید مقاله */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="bg-white rounded-2xl border border-[#dfece8] p-4 flex items-center justify-between gap-3 shadow-2xs">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-lg bg-[#0E4D3B] text-[#f2a900] text-xs font-black flex items-center justify-center">
+                ۱
+              </span>
+              <h3 className="text-xs sm:text-sm font-black text-[#12292c]">
+                قابلیت اول: نگارش مقاله گام‌به‌گام (Step-by-Step)
+              </h3>
+            </div>
+            <p className="text-[11px] text-[#5d7671]">
+              تولید آموزش مرحله‌به‌مرحله با هوش مصنوعی یا دستی + عکس از کامپیوتر یا هوش مصنوعی
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleOpenNewArticlePage('TUTORIAL')}
+            className="rounded-xl bg-[#0E4D3B] hover:bg-[#146C53] text-white px-3.5 py-2 text-xs font-black shrink-0 cursor-pointer"
+          >
+            ساخت مقاله گام‌به‌گام
+          </button>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-[#dfece8] p-4 flex items-center justify-between gap-3 shadow-2xs">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-lg bg-[#0E4D3B] text-[#f2a900] text-xs font-black flex items-center justify-center">
+                ۲
+              </span>
+              <h3 className="text-xs sm:text-sm font-black text-[#12292c]">
+                قابلیت دوم: نگارش مقاله معمولی (Standard Article)
+              </h3>
+            </div>
+            <p className="text-[11px] text-[#5d7671]">
+              تولید مقاله تخصصی و تحلیلی با هوش مصنوعی یا دستی + عکس از کامپیوتر یا هوش مصنوعی
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleOpenNewArticlePage('ARTICLE')}
+            className="rounded-xl bg-[#0E4D3B] hover:bg-[#146C53] text-white px-3.5 py-2 text-xs font-black shrink-0 cursor-pointer"
+          >
+            ساخت مقاله معمولی
+          </button>
+        </div>
+      </div>
+
+      {/* لیست مدیریت تمام مقالات (منتشرشده روی سایت + پیش‌نویس‌های ذخیره‌شده) */}
+      <div className="bg-white rounded-2xl border border-[#dfece8] p-5 space-y-4 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#edf4f2] pb-3.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: 'ALL', label: `همه مقالات (${toPersianDigits(allCombinedArticles.length)})` },
+                { id: 'PUBLISHED', label: `منتشرشده روی سایت (${toPersianDigits(publishedArticles.length)})` },
+                { id: 'DRAFT', label: `ذخیره‌شده / پیش‌نویس (${toPersianDigits(draftArticles.length)})` }
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setListStatusTab(tab.id)}
+                className={`rounded-xl px-3.5 py-2 text-xs font-black transition cursor-pointer ${
+                  listStatusTab === tab.id
+                    ? 'bg-[#0E4D3B] text-white'
+                    : 'bg-[#f4f9f7] text-[#284540] hover:bg-[#e8f3ef]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={localSearch}
+              onChange={(e) => setLocalSearch(e.target.value)}
+              placeholder="جستجو در عنوان یا متن مقالات..."
+              className="rounded-xl border border-[#d6e5e0] bg-[#fcfefd] px-3 py-2 text-xs font-bold focus:outline-none focus:border-[#0E4D3B]"
+            />
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="rounded-xl border border-[#d6e5e0] bg-[#fcfefd] px-3 py-2 text-xs font-bold focus:outline-none focus:border-[#0E4D3B]"
+            >
+              <option value="ALL">همه دسته‌بندی‌ها</option>
+              <option value="آموزش‌های گام‌به‌گام">آموزش‌های گام‌به‌گام</option>
+              <option value="فنی و لوازم خانگی">فنی و لوازم خانگی</option>
+              <option value="امداد و خودرو">امداد و خودرو</option>
+              <option value="نظافت و منزل">نظافت و منزل</option>
+              <option value="زیبایی و سلامت">زیبایی و سلامت</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          {filteredArticles.map((art) => {
+            const charCount = calculateEducationalArticleChars(art);
+            const isDraft = art.status === 'DRAFT';
+            const isStepByStep = art.contentType === 'TUTORIAL';
+            return (
+              <div
+                key={art.id}
+                className={`rounded-2xl border p-4 transition ${
+                  isDraft
+                    ? 'border-amber-300 bg-amber-50/30'
+                    : 'border-[#e4efec] bg-[#fcfefd] hover:border-[#bdd6cf]'
+                }`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="flex items-start gap-3.5 flex-1 min-w-[260px]">
+                    {/* تصویر شاخص غیرتکراری مقاله */}
+                    <div className="w-28 h-20 rounded-xl overflow-hidden border border-[#d6e5e0] bg-[#12292c] shrink-0">
+                      <img
+                        src={art.coverImage}
+                        alt={art.title}
+                        className="w-full h-full object-cover"
+                        loading="lazy"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded-lg px-2.5 py-0.5 text-[10px] font-black ${
+                            isDraft
+                              ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                              : 'bg-emerald-100 text-[#0E4D3B]'
+                          }`}
+                        >
+                          {isDraft ? 'ذخیره‌شده (ارسال‌نشده روی سایت)' : 'منتشرشده روی سایت'}
+                        </span>
+
+                        <span className="rounded-lg bg-[#0E4D3B]/10 text-[#0E4D3B] px-2.5 py-0.5 text-[11px] font-black">
+                          {isStepByStep ? 'نگارش گام‌به‌گام' : 'نگارش معمولی'}
+                        </span>
+
+                        <span className="rounded-lg bg-slate-100 text-slate-700 px-2.5 py-0.5 text-[11px] font-extrabold">
+                          {art.category}
+                        </span>
+
+                        <span className="rounded-lg bg-slate-100 text-slate-700 px-2.5 py-0.5 text-[11px] font-extrabold">
+                          {toPersianDigits(charCount.toLocaleString())} کاراکتر
+                        </span>
+                      </div>
+
+                      <h4 className="text-xs sm:text-sm font-black text-[#12292c]">
+                        {art.title}
+                      </h4>
+
+                      <p className="text-xs text-[#4b635e] leading-relaxed line-clamp-2">
+                        {art.summary}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {isDraft && (
+                      <button
+                        type="button"
+                        disabled={publishingDraftId === art.id}
+                        onClick={() => handleQuickPublishDraft(art)}
+                        className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-2xs disabled:opacity-50"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>
+                          {publishingDraftId === art.id ? 'در حال ارسال...' : 'ارسال روی سایت'}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingArticle(JSON.parse(JSON.stringify(art)));
+                        setAiContentType(art.contentType === 'ARTICLE' ? 'ARTICLE' : 'TUTORIAL');
+                        setAiCategory(art.category || 'آموزش‌های گام‌به‌گام');
+                        setImageSourceMode(
+                          art.coverImage?.startsWith('data:image/jpeg') ? 'COMPUTER' : 'AI'
+                        );
+                        setPageMode('EDITOR');
+                      }}
+                      className="rounded-xl bg-[#0E4D3B] hover:bg-[#146C53] text-white px-3.5 py-2 text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <Edit3 className="w-3.5 h-3.5 text-[#f2a900]" />
+                      <span>ویرایش / صفحه مقاله</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={deletingId === art.id}
+                      onClick={() => handleDeleteArticle(art.id, art.title)}
+                      className="rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 px-3 py-2 text-xs font-black flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{deletingId === art.id ? 'حذف...' : 'حذف'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+
+          {filteredArticles.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-[#cddfd9] p-8 text-center space-y-3">
+              <div className="text-xs font-bold text-[#5d7671]">
+                مقاله‌ای با این فیلتر یافت نشد.
+              </div>
+              <button
+                type="button"
+                onClick={() => handleOpenNewArticlePage('TUTORIAL')}
+                className="rounded-xl bg-[#0E4D3B] text-white px-4 py-2 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>تولید / افزودن مقاله جدید</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
