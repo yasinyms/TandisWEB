@@ -759,16 +759,23 @@ export function hydrateArticlesFromReviews(reviews) {
     .filter((r) => String(r?.id || '') === 'config_published_ai_articles')
     .sort((a, b) => Number(a.created_at_epoch || 0) - Number(b.created_at_epoch || 0))
     .pop();
+  const registryEpoch = Number(pubRev?.created_at_epoch || 0);
+
   if (pubRev?.comment) {
     const parsed = safeParseJson(pubRev.comment, null);
     if (parsed && typeof parsed === 'object') {
       const deletedArr = Array.isArray(parsed.__deletedArticleIds) ? parsed.__deletedArticleIds : [];
       for (const delId of deletedArr) {
-        if (delId) {
-          inMemoryDeletedArticleIds.add(String(delId));
-          inMemoryPublishedArticlesMap.delete(String(delId));
-          inMemoryDraftArticlesMap.delete(String(delId));
+        if (!delId) continue;
+        const key = String(delId);
+        // اگر نسخه جدیدتری در حافظه منتشر شده، اسنپ‌شات قدیمی سرور آن را پاک نکند
+        const existingPub = inMemoryPublishedArticlesMap.get(key);
+        if (existingPub && Number(existingPub.published_at_epoch || existingPub.created_at_epoch || 0) > registryEpoch) {
+          continue;
         }
+        inMemoryDeletedArticleIds.add(key);
+        inMemoryPublishedArticlesMap.delete(key);
+        inMemoryDraftArticlesMap.delete(key);
       }
       const draftsObj = parsed.__draftArticles && typeof parsed.__draftArticles === 'object' ? parsed.__draftArticles : {};
       for (const [dk, dv] of Object.entries(draftsObj)) {
@@ -785,7 +792,7 @@ export function hydrateArticlesFromReviews(reviews) {
         if (k === '__deletedArticleIds' || k === '__draftArticles' || !v || typeof v !== 'object') continue;
         if (inMemoryDeletedArticleIds.has(k)) continue;
         if (String(v.status || '').toUpperCase() === 'DRAFT') {
-          if (!inMemoryDraftArticlesMap.has(k)) {
+          if (!inMemoryDraftArticlesMap.has(k) && !inMemoryPublishedArticlesMap.has(k)) {
             inMemoryDraftArticlesMap.set(k, {
               ...v,
               status: 'DRAFT',
@@ -795,6 +802,7 @@ export function hydrateArticlesFromReviews(reviews) {
           continue;
         }
         if (!inMemoryPublishedArticlesMap.has(k)) {
+          inMemoryDraftArticlesMap.delete(k);
           inMemoryPublishedArticlesMap.set(k, {
             ...v,
             status: 'PUBLISHED',
@@ -804,6 +812,41 @@ export function hydrateArticlesFromReviews(reviews) {
       }
     }
   }
+
+  // همچنین رکوردهای تکی مقالات ذخیره‌شده با request_id = AI_SEO_ARTICLE را به عنوان پشتیبان بازیابی کن
+  const singleArticleReviews = reviews
+    .filter((r) => String(r?.request_id || '') === 'AI_SEO_ARTICLE' && r?.comment)
+    .sort((a, b) => Number(a.created_at_epoch || 0) - Number(b.created_at_epoch || 0));
+
+  for (const rev of singleArticleReviews) {
+    const parsedArt = safeParseJson(rev.comment, null);
+    if (!parsedArt || typeof parsedArt !== 'object') continue;
+    const artId = String(parsedArt.id || String(rev.id || '').replace(/^ai_article_/, '')).trim();
+    if (!artId || inMemoryDeletedArticleIds.has(artId)) continue;
+    const isPublished =
+      String(rev.quality_tags || '').toUpperCase() === 'PUBLISHED' ||
+      String(rev.customer_name || '').toUpperCase() === 'PUBLISHED_AI_ARTICLE' ||
+      String(parsedArt.status || '').toUpperCase() === 'PUBLISHED';
+    if (isPublished) {
+      if (!inMemoryPublishedArticlesMap.has(artId)) {
+        inMemoryDraftArticlesMap.delete(artId);
+        inMemoryPublishedArticlesMap.set(artId, {
+          ...parsedArt,
+          id: artId,
+          status: 'PUBLISHED',
+          charCount: calculateArticleCharCount(parsedArt)
+        });
+      }
+    } else if (!inMemoryPublishedArticlesMap.has(artId) && !inMemoryDraftArticlesMap.has(artId)) {
+      inMemoryDraftArticlesMap.set(artId, {
+        ...parsedArt,
+        id: artId,
+        status: 'DRAFT',
+        charCount: calculateArticleCharCount(parsedArt)
+      });
+    }
+  }
+
   ensureNoDuplicateCoversInMaps();
 }
 
@@ -3707,7 +3750,10 @@ ${writingStyleInstruction}
   // ذخیره مقاله (به صورت «ذخیره و ارسال روی سایت» یا «ذخیره پیش‌نویس در پنل»)
   router.post('/seo/save-article', requireAdminAuth(), async (req, res) => {
     const incoming = req.body?.article;
-    const shouldPublish = req.body?.publish !== false && String(incoming?.status || 'PUBLISHED').toUpperCase() !== 'DRAFT';
+    const shouldPublish =
+      typeof req.body?.publish === 'boolean'
+        ? req.body.publish
+        : String(incoming?.status || 'PUBLISHED').toUpperCase() !== 'DRAFT';
     if (!incoming || typeof incoming !== 'object' || !String(incoming.title || '').trim()) {
       return res.status(400).json({ ok: false, message: 'عنوان و اطلاعات مقاله معتبر نیست.' });
     }

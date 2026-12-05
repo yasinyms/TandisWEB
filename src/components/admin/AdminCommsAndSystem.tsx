@@ -4317,7 +4317,8 @@ export const AdminAiContentView: React.FC<CommsSystemProps> = ({
         body: JSON.stringify({
           article: {
             ...editingArticle,
-            contentType: editingArticle.contentType || aiContentType
+            contentType: editingArticle.contentType || aiContentType,
+            status: publishToSite ? 'PUBLISHED' : 'DRAFT'
           },
           publish: publishToSite
         })
@@ -4358,7 +4359,10 @@ export const AdminAiContentView: React.FC<CommsSystemProps> = ({
           Authorization: `Bearer ${token}`
         },
         body: JSON.stringify({
-          article: art,
+          article: {
+            ...art,
+            status: 'PUBLISHED'
+          },
           publish: true
         })
       });

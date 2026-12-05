@@ -8,8 +8,12 @@ import type {
 } from '../types/tandis';
 
 export async function fetchLiveState(phone: string): Promise<LiveStatePayload> {
-  const q = phone ? `?phone=${encodeURIComponent(phone)}` : '';
-  const resp = await fetch(`/api/tandis/live-state${q}`);
+  const params = new URLSearchParams();
+  if (phone) params.set('phone', phone);
+  params.set('_ts', String(Date.now()));
+  const resp = await fetch(`/api/tandis/live-state?${params.toString()}`, {
+    cache: 'no-store'
+  });
   if (!resp.ok) throw new Error('خطا در دریافت وضعیت زنده سرور');
   return resp.json();
 }

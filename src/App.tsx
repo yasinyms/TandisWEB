@@ -938,6 +938,7 @@ export default function App() {
     if (dest === 'news') {
       setActiveView('news');
       pushBrowserPath('/news', ROUTE_TITLES['/news']);
+      void runLiveSync(phone);
       return;
     }
     if (dest === 'downloads') {
@@ -958,7 +959,7 @@ export default function App() {
     }
     setActiveView('home');
     pushBrowserPath('/', ROUTE_TITLES['/']);
-  }, [showToast]);
+  }, [showToast, runLiveSync, phone]);
 
   const handleSelectHomeCategory = (catSlugOrId: string) => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1088,7 +1089,12 @@ export default function App() {
             </div>
           }
         >
-          <AdminPanelShell onBackToSite={() => handleNavigate('home')} />
+          <AdminPanelShell
+            onBackToSite={() => {
+              handleNavigate('home');
+              void runLiveSync(phone);
+            }}
+          />
         </Suspense>
       </MotionConfig>
     );
