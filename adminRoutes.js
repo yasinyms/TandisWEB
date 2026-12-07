@@ -3839,6 +3839,10 @@ ${writingStyleInstruction}
               }))
               .filter((f) => f.question && f.answer)
           : [],
+        publishTargets:
+          Array.isArray(incoming.publishTargets) && incoming.publishTargets.length > 0
+            ? incoming.publishTargets.map((t) => String(t).toUpperCase())
+            : ['SITE', 'CUSTOMER_APP', 'HAMKAR_APP'],
         status: shouldPublish ? 'PUBLISHED' : 'DRAFT',
         approved_by: req.adminUser?.displayName || 'مدیریت تندیس',
         created_at_epoch: Number(incoming.created_at_epoch || Date.now()),

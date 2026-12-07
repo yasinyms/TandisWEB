@@ -3958,7 +3958,9 @@ export const AdminAiContentView: React.FC<CommsSystemProps> = ({
   const [generatingAi, setGeneratingAi] = useState(false);
   const [generatingCoverAi, setGeneratingCoverAi] = useState(false);
   const [imageSourceMode, setImageSourceMode] = useState<'AI' | 'COMPUTER'>('AI');
-  const [editingArticle, setEditingArticle] = useState<(EducationalArticle & { status?: 'PUBLISHED' | 'DRAFT' }) | null>(null);
+  const [editingArticle, setEditingArticle] = useState<
+    (EducationalArticle & { status?: 'PUBLISHED' | 'DRAFT'; publishTargets?: string[] }) | null
+  >(null);
   const [savingMode, setSavingMode] = useState<'NONE' | 'PUBLISH' | 'DRAFT'>('NONE');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [publishingDraftId, setPublishingDraftId] = useState<string | null>(null);
@@ -5016,14 +5018,62 @@ export const AdminAiContentView: React.FC<CommsSystemProps> = ({
             </div>
           </div>
 
-          {/* نوار ۳ دکمه نهایی: ۱. ذخیره و ارسال روی سایت | ۲. ذخیره | ۳. لغو */}
+          {/* انتخاب مقصد انتشار مقاله (وب‌سایت + تندیس مشتری + تندیس همکار) */}
+          <div className="pt-3 border-t border-[#edf4f2] space-y-2.5">
+            <div className="text-xs font-black text-[#12292c]">
+              مقصد انتشار مقاله (ارسال هم‌زمان روی وب‌سایت و اپلیکیشن‌ها):
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {(
+                [
+                  { id: 'SITE', label: 'وب‌سایت تندیس (tandiis.com)' },
+                  { id: 'CUSTOMER_APP', label: 'اپلیکیشن تندیس مشتری' },
+                  { id: 'HAMKAR_APP', label: 'اپلیکیشن تندیس همکار' }
+                ] as const
+              ).map((tgt) => {
+                const currentTargets =
+                  Array.isArray(editingArticle.publishTargets) && editingArticle.publishTargets.length > 0
+                    ? editingArticle.publishTargets
+                    : ['SITE', 'CUSTOMER_APP', 'HAMKAR_APP'];
+                const checked = currentTargets.includes(tgt.id);
+                return (
+                  <label
+                    key={tgt.id}
+                    className={`rounded-xl border px-3.5 py-2 text-xs font-extrabold flex items-center gap-2 cursor-pointer transition ${
+                      checked
+                        ? 'border-[#0E4D3B] bg-[#0E4D3B]/10 text-[#0E4D3B]'
+                        : 'border-[#d6e5e0] bg-[#fcfefd] text-[#5d7671]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        const next = e.target.checked
+                          ? Array.from(new Set([...currentTargets, tgt.id]))
+                          : currentTargets.filter((x) => x !== tgt.id);
+                        setEditingArticle({
+                          ...editingArticle,
+                          publishTargets: next.length > 0 ? next : ['SITE']
+                        });
+                      }}
+                      className="accent-[#0E4D3B] w-4 h-4"
+                    />
+                    <span>{tgt.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* نوار ۳ دکمه نهایی: ۱. ذخیره و ارسال روی سایت و برنامه‌ها | ۲. ذخیره | ۳. لغو */}
           <div className="pt-4 border-t-2 border-[#dfece8] flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs font-bold text-[#4b635e]">
-              با کلیک روی <strong className="text-[#0E4D3B]">«ذخیره و ارسال روی سایت»</strong>، مقاله مستقیماً در بخش مقالات وب‌سایت منتشر می‌شود.
+              با کلیک روی <strong className="text-[#0E4D3B]">«ذخیره و ارسال روی سایت و برنامه‌ها»</strong>، مقاله مستقیماً در مقاصد انتخاب‌شده منتشر می‌شود.
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              {/* دکمه ۱: ذخیره و ارسال روی سایت */}
+              {/* دکمه ۱: ذخیره و ارسال روی سایت و برنامه‌ها */}
               <button
                 type="button"
                 disabled={savingMode !== 'NONE'}
@@ -5033,8 +5083,8 @@ export const AdminAiContentView: React.FC<CommsSystemProps> = ({
                 <Send className="w-4 h-4 text-[#f2a900]" />
                 <span>
                   {savingMode === 'PUBLISH'
-                    ? 'در حال ارسال مستقیم روی سایت...'
-                    : 'ذخیره و ارسال روی سایت'}
+                    ? 'در حال ارسال مستقیم روی سایت و برنامه‌ها...'
+                    : 'ذخیره و ارسال روی سایت و برنامه‌ها'}
                 </span>
               </button>
 

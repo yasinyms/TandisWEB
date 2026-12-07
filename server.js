@@ -1402,7 +1402,9 @@ app.get('/api/tandis/live-state', async (req, res) => {
       officialSpecialists,
       publishedArticles: (() => {
         hydrateArticlesFromReviews(sortedReviews);
-        return getActivePublishedArticles();
+        return getActivePublishedArticles().filter(
+          (a) => !Array.isArray(a.publishTargets) || a.publishTargets.length === 0 || a.publishTargets.includes('SITE')
+        );
       })(),
       deletedArticleIds: getDeletedArticleIds(),
       seoConfig: (() => {
@@ -1420,6 +1422,38 @@ app.get('/api/tandis/live-state', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ online: false, error: String(err?.message || err) });
+  }
+});
+
+// اندپوینت اختصاصی و سبک دریافت مقالات منتشرشده برای وب‌سایت، اپلیکیشن تندیس مشتری و اپلیکیشن تندیس همکار
+app.get('/api/tandis/articles', async (req, res) => {
+  try {
+    const target = String(req.query?.target || 'ALL').trim().toUpperCase();
+    const reviewsRes = await fetchDjangoJson('reviews/').catch(() => ({ ok: false, data: [] }));
+    const allReviews = Array.isArray(reviewsRes.data) ? reviewsRes.data : [];
+    const sortedReviews = [...allReviews].sort(
+      (a, b) => Number(a.created_at_epoch || 0) - Number(b.created_at_epoch || 0)
+    );
+    hydrateArticlesFromReviews(sortedReviews);
+    let articles = getActivePublishedArticles();
+    if (target === 'SITE' || target === 'CUSTOMER_APP' || target === 'HAMKAR_APP') {
+      articles = articles.filter(
+        (a) =>
+          !Array.isArray(a.publishTargets) ||
+          a.publishTargets.length === 0 ||
+          a.publishTargets.includes(target)
+      );
+    }
+    return res.json({
+      ok: true,
+      target,
+      syncedAtEpoch: Date.now(),
+      count: articles.length,
+      articles,
+      deletedArticleIds: getDeletedArticleIds()
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: String(err?.message || err), articles: [] });
   }
 });
 
@@ -2407,7 +2441,17 @@ app.get('/api/hamkar/live-state', async (req, res) => {
       tickets: mergedTickets,
       beautyProfile,
       beautySchedule,
-      beautyAppointments
+      beautyAppointments,
+      publishedArticles: (() => {
+        hydrateArticlesFromReviews(allReviews);
+        return getActivePublishedArticles().filter(
+          (a) =>
+            !Array.isArray(a.publishTargets) ||
+            a.publishTargets.length === 0 ||
+            a.publishTargets.includes('HAMKAR_APP')
+        );
+      })(),
+      deletedArticleIds: getDeletedArticleIds()
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: String(err?.message || err) });
